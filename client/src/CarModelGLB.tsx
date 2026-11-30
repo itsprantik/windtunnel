@@ -3,7 +3,6 @@ import { useEffect, useMemo } from "react";
 import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 
-
 export type CarModelId = "ferrari-2026" | "manthey-porsche";
 
 export const CAR_MODEL_URLS: Record<CarModelId, string> = {
@@ -27,7 +26,7 @@ type CarModelGLBProps = {
 
 export default function CarModelGLB({
   model,
-  onBounds
+  onBounds,
 }: CarModelGLBProps) {
   const gltf = useGLTF(CAR_MODEL_URLS[model]);
 
@@ -41,17 +40,16 @@ export default function CarModelGLB({
 
     originalBounds.getSize(originalSize);
 
-    // Detect whether the car's length is along X or Z.
-    // The tunnel airflow travels along the X-axis.
-    if (originalSize.z > originalSize.x) {
-      object.rotation.y = Math.PI / 2;
-    } else {
-      object.rotation.y = 0;
-    }
+    // Detect the model's original length axis.
+    const axisCorrection =
+      originalSize.z > originalSize.x ? Math.PI / 2 : 0;
+
+    // Reverse the car so its FRONT faces incoming airflow (+X).
+    object.rotation.y = axisCorrection + Math.PI;
 
     object.updateMatrixWorld(true);
 
-    // Recalculate dimensions after correcting orientation.
+    // Recalculate dimensions after orientation correction.
     const orientedBounds = new THREE.Box3().setFromObject(object);
     const orientedSize = new THREE.Vector3();
     const orientedCenter = new THREE.Vector3();
@@ -59,9 +57,12 @@ export default function CarModelGLB({
     orientedBounds.getSize(orientedSize);
     orientedBounds.getCenter(orientedCenter);
 
-    // Normalize car length.
+    // Normal car length: 1.9 units.
+    // Ferrari F1: 20% larger.
+    const sizeMultiplier = model === "ferrari-2026" ? 1.2 : 1;
+
     const sourceLength = Math.max(orientedSize.x, 0.001);
-    const scale = 1.9 / sourceLength;
+    const scale = (1.9 / sourceLength) * sizeMultiplier;
 
     object.scale.setScalar(scale);
 
@@ -103,7 +104,7 @@ export default function CarModelGLB({
         width: finalSize.z,
       },
     };
-  }, [gltf.scene]);
+  }, [gltf.scene, model]);
 
   useEffect(() => {
     onBounds?.(prepared.bounds);

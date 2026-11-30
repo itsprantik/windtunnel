@@ -8,6 +8,7 @@ import {
   RotateCcw, Wifi, WifiOff, CarFront, Plane,
   Box, FlaskConical, Zap, Maximize2, Minimize2
 } from "lucide-react";
+import AirflowField from "./AirflowField";
 
 type TestMode = "wing" | "car";
 
@@ -642,6 +643,7 @@ function TunnelModel({
   angle: number;
   speed: number;
   carModel: CarModelId;
+  
   onCarBounds: (bounds: {
     length: number;
     height: number;
@@ -776,8 +778,12 @@ function TunnelModel({
       )}
 
       {/* Airflow */}
-      <Streamlines curves={curves} speed={speed} />
-      <AirParticles curves={curves} speed={speed} />
+     <AirflowField
+  mode={mode}
+  angle={angle}
+  speed={speed}
+  carBounds={carBounds}
+/>
 
       <ExhaustFan />
 
