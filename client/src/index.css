@@ -827,3 +827,113 @@ input[type="range"] {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* =========================================
+   RESPONSIVE 3D WIND TUNNEL
+========================================= */
+
+.three-view {
+  position: relative;
+  width: 100%;
+  height: clamp(300px, 38vw, 560px);
+  min-height: 280px;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.three-view canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+/* Fullscreen button */
+
+.fullscreen-button {
+  position: absolute;
+  z-index: 5;
+  top: 13px;
+  right: 13px;
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+
+  padding: 10px 13px;
+
+  color: #8deaff;
+  background: rgba(7, 22, 36, 0.88);
+
+  border: 1px solid rgba(82, 208, 245, 0.4);
+  border-radius: 9px;
+
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1px;
+
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+
+  transition: background 180ms, border-color 180ms, transform 180ms;
+}
+
+.fullscreen-button:hover {
+  background: rgba(20, 65, 88, 0.95);
+  border-color: #55dcff;
+  transform: translateY(-1px);
+}
+
+/* Fullscreen viewport */
+
+.three-view:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+
+  border: 0;
+  border-radius: 0;
+
+  background: #071321;
+}
+
+.three-view:fullscreen canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.three-view:fullscreen .view-hint {
+  bottom: 20px;
+  right: 20px;
+}
+
+/* Browser fullscreen fallback background */
+
+.three-view:fullscreen {
+  background-color: #071321;
+}
+
+/* Responsive controls */
+
+@media (max-width: 700px) {
+  .three-view {
+    height: clamp(280px, 65vw, 420px);
+  }
+
+  .fullscreen-button {
+    top: 9px;
+    right: 9px;
+    padding: 9px 10px;
+  }
+
+  .fullscreen-button span {
+    font-size: 8px;
+  }
+}
+
+@media (max-height: 500px) {
+  .three-view:fullscreen {
+    height: 100dvh;
+  }
+}

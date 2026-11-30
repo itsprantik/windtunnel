@@ -1,12 +1,12 @@
-
+import CarModelGLB, { type CarModelId } from "./CarModelGLB";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import {
   Activity, Wind, Gauge, Radio, Download, Save,
   RotateCcw, Wifi, WifiOff, CarFront, Plane,
-  Box, FlaskConical, Zap
+  Box, FlaskConical, Zap, Maximize2, Minimize2
 } from "lucide-react";
 
 type TestMode = "wing" | "car";
@@ -15,13 +15,15 @@ type Telemetry = {
   type: "telemetry";
   force_N: number;
   angle_deg: number;
-  fan_on: boolean;
+  fan_on?: boolean;
 };
 
 type Reading = {
   time: string;
   force_N: number;
   angle_deg: number;
+  wind_speed_m_s: number;
+  wind_source: "SIMULATED";
 };
 
 type Experiment = {
@@ -31,43 +33,256 @@ type Experiment = {
   readings: Reading[];
 };
 
-// Stable airflow particles
-function AirParticles({ speed }: { speed: number }) {
-  const particles = useRef<THREE.Mesh[]>([]);
+// ----------------------------------------------------
+// AIRFOIL GEOMETRY
+// NACA 2412-inspired profile, extruded across the span.
+// The profile is inverted to illustrate a downforce wing.
+// ----------------------------------------------------
 
-  useFrame((_, delta) => {
-    const velocity = 0.5 + speed * 0.25;
+function createAirfoilGeometry(inverted = true) {
+  const shape = new THREE.Shape();
+  const points = 70;
 
-    particles.current.forEach((particle) => {
-      if (!particle) return;
+  const thickness = 0.12;
+  const camber = 0.02;
+  const camberPosition = 0.4;
 
-      particle.position.x += delta * velocity;
+  const upper: THREE.Vector2[] = [];
+  const lower: THREE.Vector2[] = [];
 
-      if (particle.position.x > 3.1) {
-        particle.position.x = -3.1;
-      }
-    });
+  for (let i = 0; i <= points; i++) {
+    const x = i / points;
+
+    const yt =
+      5 * thickness *
+      (
+        0.2969 * Math.sqrt(Math.max(0, x)) -
+        0.1260 * x -
+        0.3516 * x * x +
+        0.2843 * x * x * x -
+        0.1015 * x * x * x * x
+      );
+
+    let yc = 0;
+    let dyc = 0;
+
+    if (x < camberPosition) {
+      yc =
+        (camber / (camberPosition * camberPosition)) *
+        (2 * camberPosition * x - x * x);
+
+      dyc =
+        (2 * camber / (camberPosition * camberPosition)) *
+        (camberPosition - x);
+    } else {
+      yc =
+        (camber / ((1 - camberPosition) ** 2)) *
+        ((1 - 2 * camberPosition) + 2 * camberPosition * x - x * x);
+
+      dyc =
+        (2 * camber / ((1 - camberPosition) ** 2)) *
+        (camberPosition - x);
+    }
+
+    const theta = Math.atan(dyc);
+
+    const xu = x - yt * Math.sin(theta);
+    const yu = yc + yt * Math.cos(theta);
+
+    const xl = x + yt * Math.sin(theta);
+    const yl = yc - yt * Math.cos(theta);
+
+    upper.push(new THREE.Vector2(
+      (xu - 0.5) * 1.9,
+      (inverted ? -yu : yu) * 1.9
+    ));
+
+    lower.push(new THREE.Vector2(
+      (xl - 0.5) * 1.9,
+      (inverted ? -yl : yl) * 1.9
+    ));
+  }
+
+  shape.moveTo(upper[0].x, upper[0].y);
+
+  for (let i = 1; i < upper.length; i++) {
+    shape.lineTo(upper[i].x, upper[i].y);
+  }
+
+  for (let i = lower.length - 1; i >= 0; i--) {
+    shape.lineTo(lower[i].x, lower[i].y);
+  }
+
+  shape.closePath();
+
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.72,
+    bevelEnabled: true,
+    bevelSegments: 3,
+    bevelSize: 0.006,
+    bevelThickness: 0.006,
+    curveSegments: 24
   });
+
+  geometry.translate(0, 0, -0.36);
+  geometry.computeVertexNormals();
+
+  return geometry;
+}
+
+// ----------------------------------------------------
+// AIRFLOW CURVES
+// Curves are illustrative, angle-responsive streamlines.
+// ----------------------------------------------------
+
+
+function makeAirflowCurves(
+  mode: TestMode,
+  angle: number
+): THREE.CatmullRomCurve3[] {
+  const curves: THREE.CatmullRomCurve3[] = [];
+  const count = 17;
+  const samples = 64;
+
+  for (let i = 0; i < count; i++) {
+    const startY = -0.88 + (i / (count - 1)) * 1.76;
+    const startZ = -0.95 + (i / (count - 1)) * 1.9;
+    const points: THREE.Vector3[] = [];
+
+    for (let j = 0; j <= samples; j++) {
+      const t = j / samples;
+      const x = -3 + t * 6;
+
+      const influence = Math.exp(-Math.pow(x / 0.82, 2));
+      const wakeProgress = THREE.MathUtils.clamp(
+        (x - 0.45) / 2.0,
+        0,
+        1
+      );
+
+      let y = startY;
+      let z = startZ;
+
+      if (mode === "wing") {
+        const distanceFromSpan =
+          Math.abs(startZ + 0.35);
+
+        const spanInfluence = Math.exp(
+          -Math.pow(distanceFromSpan / 0.58, 4)
+        );
+
+        const side = startY >= 0 ? 1 : -1;
+        const proximity = Math.exp(-Math.abs(startY) / 0.62);
+
+        // Air bends away from the wing.
+        const deflection =
+          side *
+          (0.23 + Math.abs(angle) * 0.004) *
+          influence *
+          proximity *
+          spanInfluence;
+
+        y += deflection;
+
+        // Angle-dependent illustrative wake deflection.
+        y -= angle * 0.008 * wakeProgress * spanInfluence;
+
+        // Turbulence-like disturbance at high incidence.
+        if (Math.abs(angle) > 12 && x > 0.45) {
+          const turbulence =
+            Math.sin(x * 9 + i * 1.7) *
+            Math.exp(-wakeProgress * 1.4) *
+            ((Math.abs(angle) - 12) * 0.009);
+
+          y += turbulence * spanInfluence;
+        }
+
+        // Three-dimensional warping around the wing tips.
+        z +=
+          Math.sin(x * 2.4 + i * 0.45) *
+          influence *
+          0.045 *
+          spanInfluence;
+      } else {
+        const side = startY >= -0.45 ? 1 : -1;
+
+        const bodyInfluence = Math.exp(
+          -Math.pow(x / 1.05, 4)
+        );
+
+        const proximity = Math.exp(
+          -Math.abs(startY + 0.05) / 0.75
+        );
+
+        // Flow rises over the body and is displaced underneath.
+        y += side * 0.24 * bodyInfluence * proximity;
+
+        // Wake behind the car.
+        y -=
+          0.15 *
+          wakeProgress *
+          Math.exp(-Math.pow(startY / 0.85, 2));
+
+        // Disturbed rear wake.
+        if (x > 0.85) {
+          y +=
+            Math.sin(x * 7 + i * 1.3) *
+            0.035 *
+            Math.exp(-wakeProgress * 1.2);
+        }
+
+        // Flow wraps around the sides of the car.
+        z +=
+          Math.sin(x * 2.1 + i * 0.5) *
+          bodyInfluence *
+          0.065;
+      }
+
+      points.push(new THREE.Vector3(x, y, z));
+    }
+
+    curves.push(
+      new THREE.CatmullRomCurve3(
+        points,
+        false,
+        "centripetal",
+        0.5
+      )
+    );
+  }
+
+  return curves;
+}
+
+
+// ----------------------------------------------------
+// STREAMLINE RENDERER
+// ----------------------------------------------------
+
+function Streamlines({
+  curves,
+  speed
+}: {
+  curves: THREE.CatmullRomCurve3[];
+  speed: number;
+}) {
+  const geometries = useMemo(
+    () => curves.map((curve) => new THREE.TubeGeometry(curve, 60, 0.008, 5, false)),
+    [curves]
+  );
+
+  useEffect(() => {
+    return () => geometries.forEach((geometry) => geometry.dispose());
+  }, [geometries]);
 
   return (
     <>
-      {Array.from({ length: 85 }, (_, i) => (
-        <mesh
-          key={i}
-          ref={(el) => {
-            if (el) particles.current[i] = el;
-          }}
-          position={[
-            -3.1 + ((i * 37) % 100) / 100 * 6.2,
-            (((i * 17) % 100) / 100 - 0.5) * 1.45,
-            (((i * 29) % 100) / 100 - 0.5) * 1.45
-          ]}
-        >
-          <sphereGeometry args={[0.015, 8, 8]} />
+      {geometries.map((geometry, i) => (
+        <mesh key={i} geometry={geometry}>
           <meshBasicMaterial
-            color="#42d9ff"
+            color={i % 3 === 0 ? "#77eaff" : "#25b9ef"}
             transparent
-            opacity={0.8}
+            opacity={0.34 + Math.min(speed / 40, 0.25)}
           />
         </mesh>
       ))}
@@ -75,13 +290,134 @@ function AirParticles({ speed }: { speed: number }) {
   );
 }
 
-// Animated exhaust fan
+// ----------------------------------------------------
+// ANIMATED PARTICLES FOLLOW THE STREAMLINES
+// ----------------------------------------------------
+
+function AirParticles({
+  curves,
+  speed
+}: {
+  curves: THREE.CatmullRomCurve3[];
+  speed: number;
+}) {
+  const particles = useRef<THREE.Mesh[]>([]);
+
+  useFrame((_, delta) => {
+    const velocity = 0.025 + speed * 0.009;
+
+    particles.current.forEach((particle, index) => {
+      if (!particle || curves.length === 0) return;
+
+      const curve = curves[index % curves.length];
+
+      const current = particle.userData.progress as number;
+      const next = (current + delta * velocity) % 1;
+
+      particle.userData.progress = next;
+      particle.position.copy(curve.getPointAt(next));
+    });
+  });
+
+  return (
+    <>
+      {Array.from({ length: 39 }, (_, i) => (
+        <mesh
+          key={i}
+          ref={(el) => {
+            if (el) {
+              particles.current[i] = el;
+
+              if (el.userData.progress === undefined) {
+                el.userData.progress = (i * 0.173) % 1;
+              }
+            }
+          }}
+        >
+          <sphereGeometry args={[0.018, 8, 8]} />
+          <meshBasicMaterial
+            color="#a8f1ff"
+            transparent
+            opacity={0.95}
+          />
+        </mesh>
+      ))}
+    </>
+  );
+}
+
+// ----------------------------------------------------
+// PRESSURE VISUALIZATION
+// Decorative pressure zones, not numerical CFD data.
+// ----------------------------------------------------
+
+function PressureZones() {
+  return (
+    <group>
+      {/* Upper-side high-pressure concept */}
+      <mesh position={[0, 0.25, -0.05]} scale={[0.9, 0.045, 0.42]}>
+        <sphereGeometry args={[1, 32, 16]} />
+        <meshBasicMaterial
+          color="#ff8659"
+          transparent
+          opacity={0.23}
+          depthWrite={false}
+        />
+      </mesh>
+
+      {/* Lower-side low-pressure concept */}
+      <mesh position={[0, -0.25, -0.05]} scale={[0.9, 0.045, 0.42]}>
+        <sphereGeometry args={[1, 32, 16]} />
+        <meshBasicMaterial
+          color="#238bff"
+          transparent
+          opacity={0.25}
+          depthWrite={false}
+        />
+      </mesh>
+    </group>
+  );
+}
+
+// ----------------------------------------------------
+// ILLUSTRATIVE DOWNFORCE ARROW
+// ----------------------------------------------------
+
+function DownforceArrow() {
+  const arrow = useRef<THREE.Group>(null);
+
+  useFrame(({ clock }) => {
+    if (arrow.current) {
+      arrow.current.position.y =
+        -0.58 + Math.sin(clock.elapsedTime * 2.2) * 0.035;
+    }
+  });
+
+  return (
+    <group ref={arrow} position={[0, -0.58, 0.15]}>
+      <mesh position={[0, -0.16, 0]}>
+        <cylinderGeometry args={[0.035, 0.035, 0.34, 12]} />
+        <meshBasicMaterial color="#ff9b62" />
+      </mesh>
+
+      <mesh position={[0, -0.39, 0]} rotation={[Math.PI, 0, 0]}>
+        <coneGeometry args={[0.12, 0.2, 16]} />
+        <meshBasicMaterial color="#ff9b62" />
+      </mesh>
+    </group>
+  );
+}
+
+// ----------------------------------------------------
+// EXHAUST FAN
+// ----------------------------------------------------
+
 function ExhaustFan() {
   const blades = useRef<THREE.Group>(null);
 
   useFrame((_, delta) => {
     if (blades.current) {
-      blades.current.rotation.x += delta * 4;
+      blades.current.rotation.z += delta * 4;
     }
   });
 
@@ -97,26 +433,28 @@ function ExhaustFan() {
         />
       </mesh>
 
-      <group ref={blades}>
-        {[0, 1, 2, 3].map((i) => (
-          <mesh
-            key={i}
-            rotation={[0, 0, i * Math.PI / 2]}
-            position={[0, 0, 0.09]}
-          >
-            <boxGeometry args={[0.12, 0.57, 0.035]} />
-            <meshStandardMaterial
-              color="#62dfff"
-              metalness={0.6}
-              roughness={0.25}
-              emissive="#08799b"
-              emissiveIntensity={0.25}
-            />
-          </mesh>
-        ))}
+      <group rotation={[0, Math.PI / 2, 0]}>
+        <group ref={blades}>
+          {[0, 1, 2, 3].map((i) => (
+            <mesh
+              key={i}
+              rotation={[0, 0, i * Math.PI / 2]}
+              position={[0, 0, 0.09]}
+            >
+              <boxGeometry args={[0.12, 0.57, 0.035]} />
+              <meshStandardMaterial
+                color="#62dfff"
+                metalness={0.6}
+                roughness={0.25}
+                emissive="#08799b"
+                emissiveIntensity={0.25}
+              />
+            </mesh>
+          ))}
+        </group>
       </group>
 
-      <mesh position={[0, 0, 0.12]}>
+      <mesh position={[0.12, 0, 0]}>
         <sphereGeometry args={[0.12, 20, 20]} />
         <meshStandardMaterial color="#a9eaff" metalness={0.6} />
       </mesh>
@@ -124,44 +462,201 @@ function ExhaustFan() {
   );
 }
 
-// 3D wind tunnel and test objects
+// ----------------------------------------------------
+// DETAILED CAR MODEL
+// ----------------------------------------------------
+
+function CarModel() {
+  return (
+    <group position={[0, -0.58, 0]}>
+      {/* Main lower chassis */}
+      <mesh position={[0, 0.2, 0]}>
+        <boxGeometry args={[1.75, 0.27, 0.72]} />
+        <meshPhysicalMaterial
+          color="#138cbd"
+          metalness={0.72}
+          roughness={0.22}
+          clearcoat={1}
+        />
+      </mesh>
+
+      {/* Front hood */}
+      <mesh position={[-0.58, 0.34, 0]}>
+        <boxGeometry args={[0.58, 0.12, 0.68]} />
+        <meshPhysicalMaterial
+          color="#24c5ee"
+          metalness={0.6}
+          roughness={0.23}
+        />
+      </mesh>
+
+      {/* Cabin */}
+      <mesh position={[-0.08, 0.48, 0]}>
+        <boxGeometry args={[0.83, 0.4, 0.54]} />
+        <meshPhysicalMaterial
+          color="#9eeaff"
+          metalness={0.35}
+          roughness={0.16}
+          transparent
+          opacity={0.78}
+        />
+      </mesh>
+
+      {/* Cabin roof */}
+      <mesh position={[-0.08, 0.69, 0]}>
+        <boxGeometry args={[0.58, 0.035, 0.52]} />
+        <meshStandardMaterial color="#b9efff" metalness={0.4} />
+      </mesh>
+
+      {/* Front splitter */}
+      <mesh position={[-0.91, 0.08, 0]}>
+        <boxGeometry args={[0.28, 0.035, 0.86]} />
+        <meshStandardMaterial
+          color="#111d2b"
+          metalness={0.7}
+          roughness={0.3}
+        />
+      </mesh>
+
+      {/* Rear diffuser */}
+      <mesh position={[0.86, 0.08, 0]}>
+        <boxGeometry args={[0.24, 0.055, 0.7]} />
+        <meshStandardMaterial color="#142638" metalness={0.6} />
+      </mesh>
+
+      {/* Rear spoiler supports */}
+      {[-0.25, 0.25].map((z) => (
+        <mesh key={z} position={[0.7, 0.48, z]}>
+          <boxGeometry args={[0.045, 0.34, 0.045]} />
+          <meshStandardMaterial color="#c9eafa" metalness={0.7} />
+        </mesh>
+      ))}
+
+      {/* Rear spoiler */}
+      <mesh position={[0.72, 0.67, 0]}>
+        <boxGeometry args={[0.34, 0.045, 0.9]} />
+        <meshPhysicalMaterial
+          color="#152d43"
+          metalness={0.75}
+          roughness={0.2}
+        />
+      </mesh>
+
+      {/* Wheels and hubs */}
+      {[-0.55, 0.57].map((x) =>
+        [-0.39, 0.39].map((z) => (
+          <group
+            key={`${x}-${z}`}
+            position={[x, 0.02, z]}
+            rotation={[Math.PI / 2, 0, 0]}
+          >
+            <mesh>
+              <cylinderGeometry args={[0.18, 0.18, 0.12, 32]} />
+              <meshStandardMaterial color="#101720" roughness={0.9} />
+            </mesh>
+
+            <mesh position={[0, 0, 0.066]}>
+              <cylinderGeometry args={[0.085, 0.085, 0.012, 24]} />
+              <meshStandardMaterial
+                color="#9ac5d9"
+                metalness={0.85}
+                roughness={0.2}
+              />
+            </mesh>
+          </group>
+        ))
+      )}
+
+      {/* Headlights */}
+      {[-0.25, 0.25].map((z) => (
+        <mesh key={z} position={[-0.89, 0.27, z]}>
+          <boxGeometry args={[0.025, 0.075, 0.14]} />
+          <meshStandardMaterial
+            color="#e8fbff"
+            emissive="#a8eaff"
+            emissiveIntensity={1.4}
+          />
+        </mesh>
+      ))}
+
+      {/* Rear lights */}
+      {[-0.25, 0.25].map((z) => (
+        <mesh key={z} position={[0.89, 0.27, z]}>
+          <boxGeometry args={[0.025, 0.07, 0.13]} />
+          <meshStandardMaterial
+            color="#ff4c56"
+            emissive="#ff1525"
+            emissiveIntensity={0.8}
+          />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+// ----------------------------------------------------
+// 3D WIND TUNNEL
+// ----------------------------------------------------
+
+function ResponsiveCamera() {
+  const { camera, size } = useThree();
+
+  useEffect(() => {
+    if (!(camera instanceof THREE.PerspectiveCamera)) return;
+
+    const aspect = Math.max(size.width / Math.max(size.height, 1), 0.1);
+
+    const verticalFov = THREE.MathUtils.degToRad(camera.fov);
+    const horizontalFov = 2 * Math.atan(
+      Math.tan(verticalFov / 2) * aspect
+    );
+
+    const limitingHalfAngle =
+      Math.min(verticalFov, horizontalFov) / 2;
+
+    // Fit the complete tunnel into the visible viewport.
+    const distance = 3.75 / Math.sin(limitingHalfAngle) * 1.12;
+
+    const direction = new THREE.Vector3(5, 3.5, 6).normalize();
+
+    camera.position.copy(direction.multiplyScalar(distance));
+    camera.lookAt(0, 0, 0);
+
+    camera.near = 0.05;
+    camera.far = 100;
+    camera.updateProjectionMatrix();
+  }, [camera, size.width, size.height]);
+
+  return null;
+}
+
 function TunnelModel({
   mode,
   angle,
-  speed
+  speed,
+  carModel,
+  onCarBounds,
+  carBounds
 }: {
   mode: TestMode;
   angle: number;
   speed: number;
+  carModel: CarModelId;
+  onCarBounds: (bounds: {
+    length: number;
+    height: number;
+    width: number;
+  }) => void;
+  carBounds: {
+    length: number;
+    height: number;
+    width: number;
+  };
 }) {
-  const wingGeometry = useMemo(() => {
-    const shape = new THREE.Shape();
-
-    // Aerodynamic airfoil cross-section
-    shape.moveTo(-0.95, 0);
-
-    shape.bezierCurveTo(
-      -0.62, 0.15,
-      0.35, 0.13,
-      0.95, 0
-    );
-
-    shape.bezierCurveTo(
-      0.5, -0.055,
-      -0.5, -0.075,
-      -0.95, 0
-    );
-
-    return new THREE.ExtrudeGeometry(shape, {
-      depth: 0.7,
-      bevelEnabled: true,
-      bevelSegments: 4,
-      bevelSize: 0.012,
-      bevelThickness: 0.012,
-      steps: 1,
-      curveSegments: 32
-    });
-  }, []);
+  const wingGeometry = useMemo(
+    () => createAirfoilGeometry(true),
+    []
+  );
 
   const tunnelGeometry = useMemo(
     () => new THREE.BoxGeometry(6.2, 1.8, 1.8),
@@ -173,35 +668,41 @@ function TunnelModel({
     [tunnelGeometry]
   );
 
+  const curves = useMemo(
+    () => makeAirflowCurves(mode, angle),
+    [mode, angle]
+  );
+
+  useEffect(() => {
+    return () => {
+      wingGeometry.dispose();
+      tunnelGeometry.dispose();
+      tunnelEdges.dispose();
+    };
+  }, [wingGeometry, tunnelGeometry, tunnelEdges]);
+
   return (
     <>
-      <color attach="background" args={["#081522"]} />
+      <color attach="background" args={["#071321"]} />
+      <ResponsiveCamera />
+      <ambientLight intensity={1.35} />
 
-      <ambientLight intensity={1.5} />
+      <directionalLight position={[3, 5, 5]} intensity={2.4} />
 
       <directionalLight
-        position={[3, 5, 5]}
-        intensity={2.3}
+        position={[-4, 2, -3]}
+        intensity={1.1}
+        color="#1c8bbd"
       />
 
-      <pointLight
-        position={[0, 1.8, 0]}
-        intensity={1.3}
-        color="#39cfff"
-      />
+      <pointLight position={[0, 1.8, 0]} intensity={1.2} color="#39cfff" />
 
-      <pointLight
-        position={[-3, 0, 2]}
-        intensity={0.7}
-        color="#147cba"
-      />
-
-      {/* Transparent tunnel body */}
+      {/* Transparent tunnel */}
       <mesh geometry={tunnelGeometry}>
         <meshPhysicalMaterial
           color="#328bb5"
           transparent
-          opacity={0.055}
+          opacity={0.045}
           roughness={0.2}
           metalness={0.2}
           side={THREE.DoubleSide}
@@ -209,16 +710,15 @@ function TunnelModel({
         />
       </mesh>
 
-      {/* Tunnel outline */}
       <lineSegments geometry={tunnelEdges}>
         <lineBasicMaterial
           color="#43bde8"
           transparent
-          opacity={0.7}
+          opacity={0.65}
         />
       </lineSegments>
 
-      {/* Tunnel floor */}
+      {/* Floor */}
       <mesh position={[0, -0.91, 0]}>
         <boxGeometry args={[6.2, 0.045, 1.8]} />
         <meshStandardMaterial
@@ -228,96 +728,76 @@ function TunnelModel({
         />
       </mesh>
 
-      {/* Wing */}
+      {/* Floor guide lines */}
+      {[-0.6, -0.3, 0, 0.3, 0.6].map((z) => (
+        <mesh key={z} position={[0, -0.883, z]}>
+          <boxGeometry args={[6.0, 0.003, 0.008]} />
+          <meshBasicMaterial color="#4a7793" transparent opacity={0.5} />
+        </mesh>
+      ))}
+
+      {/* Test object */}
       {mode === "wing" ? (
-        <group
-          position={[0, 0, -0.35]}
-          rotation={[
-            0,
-            0,
-            -angle * Math.PI / 180
-          ]}
-        >
-          <mesh geometry={wingGeometry}>
-            <meshPhysicalMaterial
-              color="#d8f5ff"
-              metalness={0.45}
-              roughness={0.24}
-              clearcoat={0.9}
-              side={THREE.DoubleSide}
-            />
-          </mesh>
+        <>
+          <group
+            position={[0, 0, -0.35]}
+            rotation={[0, 0, -angle * Math.PI / 180]}
+          >
+            <mesh geometry={wingGeometry}>
+              <meshPhysicalMaterial
+                color="#d9f5ff"
+                metalness={0.52}
+                roughness={0.2}
+                clearcoat={1}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
 
-          {/* Wing centre marking */}
-          <mesh position={[0, 0.015, 0.35]}>
-            <boxGeometry args={[0.1, 0.015, 0.71]} />
-            <meshStandardMaterial
-              color="#28cafa"
-              emissive="#087ca0"
-              emissiveIntensity={0.6}
-            />
-          </mesh>
-        </group>
+            {/* Wing support */}
+            <mesh position={[0, -0.28, 0]}>
+              <boxGeometry args={[0.07, 0.48, 0.07]} />
+              <meshStandardMaterial color="#5d9ab8" metalness={0.7} />
+            </mesh>
+
+            <mesh position={[0, -0.51, 0]}>
+              <boxGeometry args={[0.38, 0.045, 0.2]} />
+              <meshStandardMaterial color="#1d4c69" metalness={0.65} />
+            </mesh>
+          </group>
+
+          <PressureZones />
+          <DownforceArrow />
+        </>
       ) : (
-        <group position={[0, -0.58, 0]}>
-          {/* Car chassis */}
-          <mesh position={[0, 0.2, 0]}>
-            <boxGeometry args={[1.55, 0.32, 0.68]} />
-            <meshPhysicalMaterial
-              color="#22bce9"
-              metalness={0.65}
-              roughness={0.24}
-            />
-          </mesh>
-
-          {/* Cabin */}
-          <mesh position={[-0.12, 0.47, 0]}>
-            <boxGeometry args={[0.78, 0.36, 0.53]} />
-            <meshPhysicalMaterial
-              color="#a6e9ff"
-              metalness={0.5}
-              roughness={0.2}
-              transparent
-              opacity={0.88}
-            />
-          </mesh>
-
-          {/* Wheels */}
-          {[-0.48, 0.48].map((x) =>
-            [-0.37, 0.37].map((z) => (
-              <mesh
-                key={`${x}-${z}`}
-                position={[x, 0, z]}
-                rotation={[Math.PI / 2, 0, 0]}
-              >
-                <cylinderGeometry args={[0.17, 0.17, 0.11, 32]} />
-                <meshStandardMaterial
-                  color="#101923"
-                  roughness={0.85}
-                />
-              </mesh>
-            ))
-          )}
-        </group>
+        <CarModelGLB
+          model={carModel}
+          onBounds={onCarBounds}
+        />
       )}
+
+      {/* Airflow */}
+      <Streamlines curves={curves} speed={speed} />
+      <AirParticles curves={curves} speed={speed} />
 
       <ExhaustFan />
 
-      <AirParticles speed={speed} />
-
       <OrbitControls
-        enablePan
-        enableZoom
-        enableRotate
-        minDistance={3}
-        maxDistance={12}
-        maxPolarAngle={Math.PI * 0.85}
-      />
+  enablePan
+  enableZoom
+  enableRotate
+  minDistance={3}
+  maxDistance={30}
+  maxPolarAngle={Math.PI * 0.85}
+/>
     </>
   );
 }
 
-// 2D illustrative airflow
+// ----------------------------------------------------
+// 2D AIRFLOW ANALYSIS
+// ----------------------------------------------------
+
+
 function Flow2D({
   mode,
   angle
@@ -325,67 +805,375 @@ function Flow2D({
   mode: TestMode;
   angle: number;
 }) {
+  const centerY = mode === "wing" ? 115 : 155;
+
+  const airflowPaths = Array.from({ length: 9 }, (_, i) => {
+    const startY = 24 + i * 23;
+    const side = startY < centerY ? -1 : 1;
+    const proximity = Math.exp(
+      -Math.abs(startY - centerY) / 90
+    );
+
+    const points: string[] = [];
+
+    for (let j = 0; j <= 35; j++) {
+      const t = j / 35;
+      const x = t * 700;
+
+      const obstacle = Math.exp(
+        -Math.pow((x - 350) / (mode === "wing" ? 115 : 145), 2)
+      );
+
+      let y = startY;
+
+      // Flow bends around the wing or car.
+      y += side * obstacle * proximity *
+        (mode === "wing" ? 23 + Math.abs(angle) * 0.8 : 28);
+
+      // Wake begins behind the object.
+      const wake = THREE.MathUtils.clamp(
+        (x - 440) / 220,
+        0,
+        1
+      );
+
+      if (mode === "wing") {
+        y -= angle * 0.35 * wake;
+
+        // High-angle separation-like waviness.
+        if (Math.abs(angle) > 12 && x > 445) {
+          y +=
+            Math.sin(x * 0.055 + i * 1.4) *
+            (Math.abs(angle) - 12) *
+            0.65 *
+            wake;
+        }
+      } else {
+        y +=
+          Math.sin(x * 0.045 + i) *
+          9 *
+          wake *
+          proximity;
+      }
+
+      points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+    }
+
+    return `M ${points.join(" L ")}`;
+  });
+
   return (
     <div className="flow-scene">
       <div className="flow-label">
-        AIRFLOW VISUALIZATION · ILLUSTRATIVE
+        AIRFLOW BENDING & WAKE VISUALIZATION
       </div>
 
-      <svg viewBox="0 0 700 230" className="flow-svg">
-        {Array.from({ length: 9 }, (_, i) => (
+      <svg
+        viewBox="0 0 700 230"
+        className="flow-svg"
+        role="img"
+        aria-label="Illustrative airflow around an aerodynamic model"
+      >
+        <defs>
+          <linearGradient id="wingHighPressure" x1="0" x2="1">
+            <stop offset="0%" stopColor="#ff8055" stopOpacity="0.05" />
+            <stop offset="50%" stopColor="#ff654f" stopOpacity="0.48" />
+            <stop offset="100%" stopColor="#ff8055" stopOpacity="0.05" />
+          </linearGradient>
+
+          <linearGradient id="wingLowPressure" x1="0" x2="1">
+            <stop offset="0%" stopColor="#258cff" stopOpacity="0.05" />
+            <stop offset="50%" stopColor="#29c8ff" stopOpacity="0.45" />
+            <stop offset="100%" stopColor="#258cff" stopOpacity="0.05" />
+          </linearGradient>
+
+          <filter id="airGlow">
+            <feGaussianBlur stdDeviation="2" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+        </defs>
+
+        {/* Illustrative pressure regions */}
+        {mode === "wing" && (
+          <>
+            <ellipse
+              cx="350"
+              cy="78"
+              rx="145"
+              ry="25"
+              fill="url(#wingHighPressure)"
+            />
+
+            <ellipse
+              cx="350"
+              cy="151"
+              rx="145"
+              ry="25"
+              fill="url(#wingLowPressure)"
+            />
+          </>
+        )}
+
+        {/* Curved airflow */}
+        {airflowPaths.map((path, i) => (
           <path
             key={i}
-            d={`M 0 ${30 + i * 21} Q 300 ${30 + i * 21} 700 ${30 + i * 21}`}
+            d={path}
             className="air-line"
-            style={{ animationDelay: `${i * -0.3}s` }}
+            fill="none"
+            filter="url(#airGlow)"
+            strokeWidth="1.7"
+            style={{
+              animationDelay: `${i * -0.32}s`
+            }}
           />
         ))}
 
-        {mode === "wing" ? (
+        {/* WING MODEL */}
+        {mode === "wing" && (
           <g transform={`translate(350 115) rotate(${-angle})`}>
+            {/* Airfoil body */}
             <path
-              d="M -100 0 Q -65 -13 0 -9 Q 70 -5 100 0 Q 25 12 -55 7 Z"
+              d="
+                M -112 0
+                C -94 -10 -65 -20 -28 -19
+                C 22 -17 70 -7 112 0
+                C 72 8 22 18 -28 15
+                C -65 12 -94 5 -112 0
+                Z
+              "
               fill="#d7f3ff"
               stroke="#42d9ff"
+              strokeWidth="2.2"
+            />
+
+            {/* Upper surface highlight */}
+            <path
+              d="M -90 -8 C -40 -23 40 -15 100 -2"
+              stroke="#ffffff"
               strokeWidth="2"
+              opacity="0.8"
+              fill="none"
+            />
+
+            {/* Wing chord */}
+            <path
+              d="M -112 0 L 112 0"
+              stroke="#2388b9"
+              strokeDasharray="5 5"
+              strokeWidth="1"
+              opacity="0.7"
+            />
+
+            {/* Wing support */}
+            <path
+              d="M -5 15 L -5 46 L 5 46 L 5 15"
+              fill="#397d9c"
+              stroke="#8ee8ff"
             />
 
             <path
-              d="M -100 0 L 100 0"
-              stroke="#36d6ff"
-              strokeWidth="1"
-              strokeDasharray="5 5"
+              d="M -35 46 L 25 46"
+              stroke="#8ee8ff"
+              strokeWidth="4"
             />
           </g>
-        ) : (
-          <g transform="translate(350 135)">
+        )}
+
+        {/* CAR MODEL */}
+        {mode === "car" && (
+          <g transform="translate(350 164)">
+            {/* Shadow */}
+            <ellipse
+              cx="0"
+              cy="9"
+              rx="137"
+              ry="13"
+              fill="#020b14"
+              opacity="0.55"
+            />
+
+            {/* Main body and nose */}
             <path
-              d="M -100 0 L -75 -30 L 30 -30 L 75 0 Z"
-              fill="#42c9f4"
+              d="
+                M -130 0
+                L -116 -19
+                L -78 -29
+                L -48 -48
+                Q -35 -58 -12 -58
+                L 45 -58
+                Q 64 -56 79 -34
+                L 112 -25
+                Q 130 -17 137 0
+                Z
+              "
+              fill="#28bde9"
               stroke="#b8edff"
+              strokeWidth="2.2"
+            />
+
+            {/* Cabin windshield and windows */}
+            <path
+              d="
+                M -66 -30
+                L -40 -52
+                Q -30 -58 -12 -56
+                L 8 -56
+                L 8 -30
+                Z
+              "
+              fill="#b9efff"
+              stroke="#e3faff"
+              strokeWidth="1.5"
+            />
+
+            <path
+              d="
+                M 14 -56
+                L 44 -54
+                Q 58 -49 69 -30
+                L 14 -30
+                Z
+              "
+              fill="#85cbe5"
+              stroke="#e3faff"
+              strokeWidth="1.5"
+            />
+
+            {/* Hood highlight */}
+            <path
+              d="M -110 -18 Q -65 -31 -20 -28"
+              fill="none"
+              stroke="#a8efff"
               strokeWidth="2"
             />
 
+            {/* Front splitter */}
             <path
-              d="M -50 -30 L -25 -55 L 25 -55 L 50 -30 Z"
-              fill="#9ce6ff"
+              d="M -127 0 L -145 7 L -95 7"
+              fill="none"
+              stroke="#c3eaff"
+              strokeWidth="5"
             />
 
-            <circle cx="-60" cy="4" r="12" fill="#152333" />
-            <circle cx="60" cy="4" r="12" fill="#152333" />
+            {/* Rear spoiler */}
+            <path
+              d="M 92 -27 L 92 -62 M 78 -62 L 116 -62"
+              fill="none"
+              stroke="#bceeff"
+              strokeWidth="4"
+            />
+
+            {/* Wheels */}
+            {[-78, 78].map((x) => (
+              <g key={x}>
+                <circle
+                  cx={x}
+                  cy="0"
+                  r="19"
+                  fill="#101a27"
+                  stroke="#526e84"
+                  strokeWidth="3"
+                />
+
+                <circle
+                  cx={x}
+                  cy="0"
+                  r="9"
+                  fill="#8bbbd2"
+                  stroke="#d9f7ff"
+                  strokeWidth="2"
+                />
+
+                <circle
+                  cx={x}
+                  cy="0"
+                  r="3"
+                  fill="#e5faff"
+                />
+              </g>
+            ))}
+
+            {/* Headlights */}
+            <path
+              d="M -124 -16 L -111 -20"
+              stroke="#e8fbff"
+              strokeWidth="4"
+              strokeLinecap="round"
+            />
+
+            {/* Rear lights */}
+            <path
+              d="M 123 -18 L 130 -12"
+              stroke="#ff5b68"
+              strokeWidth="4"
+              strokeLinecap="round"
+            />
+          </g>
+        )}
+
+        {/* Downforce concept arrow */}
+        {mode === "wing" && (
+          <g transform="translate(350 178)">
+            <path
+              d="M 0 -3 L 0 24 M -8 16 L 0 25 L 8 16"
+              stroke="#ff9b62"
+              strokeWidth="3"
+              fill="none"
+              strokeLinecap="round"
+            />
+
+            <text
+              x="15"
+              y="20"
+              fill="#ffb17f"
+              fontSize="10"
+            >
+              DOWNFORCE CONCEPT
+            </text>
           </g>
         )}
       </svg>
 
       <div className="flow-legend">
-        <span><i className="legend-dot" /> Airflow direction</span>
-        <span>Not a CFD calculation</span>
+        <span>
+          <i className="legend-dot" />
+          Airflow
+        </span>
+
+        {mode === "wing" && (
+          <>
+            <span>
+              <i
+                className="legend-dot"
+                style={{ background: "#ff8c60" }}
+              />
+              Higher-pressure concept
+            </span>
+
+            <span>
+              <i
+                className="legend-dot"
+                style={{ background: "#299fff" }}
+              />
+              Lower-pressure concept
+            </span>
+          </>
+        )}
+
+        <span>Illustrative model · Not CFD</span>
       </div>
     </div>
   );
 }
 
-// Force chart
+// ----------------------------------------------------
+// FORCE CHART
+// ----------------------------------------------------
+
 function ForceChart({ readings }: { readings: Reading[] }) {
   const values = readings.slice(-40);
 
@@ -434,114 +1222,313 @@ function ForceChart({ readings }: { readings: Reading[] }) {
   );
 }
 
+// ----------------------------------------------------
+// TELEMETRY VALIDATION
+// ----------------------------------------------------
+
+function isTelemetry(value: unknown): value is Telemetry {
+  if (!value || typeof value !== "object") return false;
+
+  const data = value as Record<string, unknown>;
+
+  return (
+    data.type === "telemetry" &&
+    typeof data.force_N === "number" &&
+    Number.isFinite(data.force_N) &&
+    typeof data.angle_deg === "number" &&
+    Number.isFinite(data.angle_deg) &&
+    (
+      data.fan_on === undefined ||
+      typeof data.fan_on === "boolean"
+    )
+  );
+}
+
+// ----------------------------------------------------
+// MAIN APP
+// ----------------------------------------------------
+
 export default function App() {
+  const threeViewRef = useRef<HTMLDivElement | null>(null);
+const [isFullscreen, setIsFullscreen] = useState(false);
   const socket = useRef<WebSocket | null>(null);
+  const reconnectTimer = useRef<number | null>(null);
+  const reconnectEnabled = useRef(false);
+  const reconnectAttempt = useRef(0);
 
   const [connected, setConnected] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   const [force, setForce] = useState<number | null>(null);
 
-  // Target and reported angles are separate
   const [targetAngle, setTargetAngle] = useState(0);
   const [reportedAngle, setReportedAngle] = useState<number | null>(null);
 
   const [fanOn, setFanOn] = useState<boolean | null>(null);
   const [mode, setMode] = useState<TestMode>("wing");
 
+  const [carModel, setCarModel] = useState<CarModelId>("ferrari-2026");
+
+  const [carBounds, setCarBounds] = useState({
+    length: 1.9,
+    height: 0.5,
+    width: 0.9
+  });
+
   const [windSpeed, setWindSpeed] = useState(5);
+  const windSpeedRef = useRef(windSpeed);
+  windSpeedRef.current = windSpeed;
+
   const [wsUrl, setWsUrl] = useState("ws://192.168.4.1/ws");
 
   const [experimentName, setExperimentName] = useState("Wing test 01");
   const [readings, setReadings] = useState<Reading[]>([]);
   const [history, setHistory] = useState<Experiment[]>([]);
   const [message, setMessage] = useState("Hardware not connected");
+  
+  useEffect(() => {
+  const syncFullscreen = () => {
+    setIsFullscreen(
+      document.fullscreenElement === threeViewRef.current
+    );
+  };
 
+  document.addEventListener("fullscreenchange", syncFullscreen);
+
+  return () => {
+    document.removeEventListener("fullscreenchange", syncFullscreen);
+  };
+}, []);
   useEffect(() => {
     fetch("/api/experiments")
       .then((r) => r.ok ? r.json() : [])
-      .then((data) => setHistory(Array.isArray(data) ? data : []))
+      .then((data) => {
+        setHistory(Array.isArray(data) ? data : []);
+      })
       .catch(() => setHistory([]));
 
-    return () => socket.current?.close();
+    return () => {
+      reconnectEnabled.current = false;
+
+      if (reconnectTimer.current !== null) {
+        window.clearTimeout(reconnectTimer.current);
+      }
+
+      const currentSocket = socket.current;
+      socket.current = null;
+
+      if (currentSocket) {
+        currentSocket.onopen = null;
+        currentSocket.onmessage = null;
+        currentSocket.onerror = null;
+        currentSocket.onclose = null;
+        currentSocket.close();
+      }
+    };
   }, []);
 
-  function connect() {
-    socket.current?.close();
+  function clearReconnectTimer() {
+    if (reconnectTimer.current !== null) {
+      window.clearTimeout(reconnectTimer.current);
+      reconnectTimer.current = null;
+    }
+  }
+  function toggleFullscreen() {
+  const element = threeViewRef.current;
+
+  if (!element) return;
+
+  if (document.fullscreenElement === element) {
+    void document.exitFullscreen();
+  } else if (!document.fullscreenElement) {
+    void element.requestFullscreen();
+  }
+}
+  function scheduleReconnect() {
+    if (!reconnectEnabled.current) return;
+
+    clearReconnectTimer();
+
+    const delay = Math.min(
+      1000 * Math.pow(2, reconnectAttempt.current),
+      10000
+    );
+
+    reconnectAttempt.current += 1;
+
+    setMessage(
+      `Connection lost. Retrying in ${Math.ceil(delay / 1000)}s...`
+    );
+
+    reconnectTimer.current = window.setTimeout(() => {
+      reconnectTimer.current = null;
+
+      if (reconnectEnabled.current) openSocket();
+    }, delay);
+  }
+
+  function openSocket() {
+    clearReconnectTimer();
+
+    const address = wsUrl.trim();
+
+    if (
+      !address ||
+      (!address.startsWith("ws://") && !address.startsWith("wss://"))
+    ) {
+      setMessage("Enter a valid ws:// or wss:// address");
+      setConnecting(false);
+      setConnected(false);
+      return;
+    }
+
+    const previousSocket = socket.current;
+    socket.current = null;
+
+    if (previousSocket) {
+      previousSocket.onopen = null;
+      previousSocket.onmessage = null;
+      previousSocket.onerror = null;
+      previousSocket.onclose = null;
+      previousSocket.close();
+    }
+
+    let ws: WebSocket;
 
     try {
-      const ws = new WebSocket(wsUrl);
-      socket.current = ws;
-
-      setMessage("Connecting...");
-
-      ws.onopen = () => {
-        setConnected(true);
-        setMessage("ESP32 connected");
-      };
-
-      ws.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data) as Telemetry;
-
-          if (data.type !== "telemetry") return;
-
-          if (
-            !Number.isFinite(data.force_N) ||
-            !Number.isFinite(data.angle_deg)
-          ) {
-            setMessage("Invalid sensor data received");
-            return;
-          }
-
-          setForce(data.force_N);
-          setFanOn(data.fan_on);
-          setReportedAngle(data.angle_deg);
-
-          setReadings((old) => [
-            ...old,
-            {
-              time: new Date().toLocaleTimeString(),
-              force_N: data.force_N,
-              angle_deg: data.angle_deg
-            }
-          ].slice(-200));
-
-        } catch {
-          setMessage("Received invalid telemetry");
-        }
-      };
-
-      ws.onerror = () => {
-        setMessage("Connection error");
-      };
-
-      ws.onclose = () => {
-        setConnected(false);
-        setMessage("Hardware disconnected");
-      };
-
+      ws = new WebSocket(address);
     } catch {
-      setMessage("Invalid WebSocket address");
+      setConnecting(false);
+      setConnected(false);
+      setMessage("Could not create WebSocket connection");
+      scheduleReconnect();
+      return;
     }
+
+    socket.current = ws;
+
+    setConnecting(true);
+    setConnected(false);
+    setMessage("Connecting to ESP32...");
+
+    ws.onopen = () => {
+      if (socket.current !== ws) return;
+
+      reconnectAttempt.current = 0;
+      setConnected(true);
+      setConnecting(false);
+      setMessage("ESP32 connected");
+    };
+
+    ws.onmessage = (event) => {
+      if (socket.current !== ws) return;
+
+      try {
+        const parsed: unknown = JSON.parse(event.data);
+
+        if (!isTelemetry(parsed)) {
+          setMessage("Invalid or unsupported telemetry received");
+          return;
+        }
+
+        setForce(parsed.force_N);
+        setReportedAngle(parsed.angle_deg);
+
+        setFanOn(
+          typeof parsed.fan_on === "boolean"
+            ? parsed.fan_on
+            : null
+        );
+
+        setReadings((old) => [
+          ...old,
+          {
+            time: new Date().toLocaleTimeString(),
+            force_N: parsed.force_N,
+            angle_deg: parsed.angle_deg,
+            wind_speed_m_s: windSpeedRef.current,
+            wind_source: "SIMULATED" as const,
+          }
+        ].slice(-200));
+
+        setMessage("Receiving live ESP32 telemetry");
+      } catch {
+        setMessage("Received invalid telemetry");
+      }
+    };
+
+    ws.onerror = () => {
+      if (socket.current !== ws) return;
+      setMessage("WebSocket connection error");
+    };
+
+    ws.onclose = () => {
+      if (socket.current !== ws) return;
+
+      socket.current = null;
+      setConnected(false);
+      setConnecting(false);
+      setFanOn(null);
+
+      if (reconnectEnabled.current) {
+        scheduleReconnect();
+      } else {
+        setMessage("Hardware disconnected");
+      }
+    };
+  }
+
+  function connect() {
+    reconnectEnabled.current = true;
+    reconnectAttempt.current = 0;
+    clearReconnectTimer();
+    openSocket();
   }
 
   function disconnect() {
-    socket.current?.close();
+    reconnectEnabled.current = false;
+    clearReconnectTimer();
+
+    const currentSocket = socket.current;
+    socket.current = null;
+
     setConnected(false);
+    setConnecting(false);
+    setFanOn(null);
+
+    if (currentSocket) {
+      currentSocket.onopen = null;
+      currentSocket.onmessage = null;
+      currentSocket.onerror = null;
+      currentSocket.onclose = null;
+      currentSocket.close();
+    }
+
+    setMessage("Hardware disconnected");
   }
 
-  // Update target angle and send command
   function changeAngle(value: number) {
     setTargetAngle(value);
 
     if (socket.current?.readyState === WebSocket.OPEN) {
-      socket.current.send(JSON.stringify({
-        type: "set_angle",
-        angle_deg: value
-      }));
+      try {
+        socket.current.send(JSON.stringify({
+          type: "set_angle",
+          angle_deg: value
+        }));
+      } catch {
+        setMessage("Could not send angle command");
+      }
     }
   }
 
   async function recordExperiment() {
+    const name = experimentName.trim();
+
+    if (!name) {
+      setMessage("Enter an experiment name first");
+      return;
+    }
+
     if (readings.length === 0) {
       setMessage("No real sensor readings to record");
       return;
@@ -551,21 +1538,25 @@ export default function App() {
       const response = await fetch("/api/experiments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: experimentName,
-          readings
-        })
+        body: JSON.stringify({ name, readings })
       });
 
       if (!response.ok) throw new Error("Save failed");
 
       const saved = await response.json() as Experiment;
 
+      if (
+        !saved ||
+        typeof saved.id !== "string" ||
+        !Array.isArray(saved.readings)
+      ) {
+        throw new Error("Invalid server response");
+      }
+
       setHistory((old) => [saved, ...old]);
       setMessage("Experiment saved");
-
     } catch {
-      setMessage("Could not save experiment. Is Node.js running?");
+      setMessage("Could not save experiment. Check the Node.js server.");
     }
   }
 
@@ -576,13 +1567,19 @@ export default function App() {
     }
 
     const rows = [
-      ["Time", "Force_N", "Angle_deg", "WindSpeed_m_s", "WindSource"],
+      [
+        "Time",
+        "Force_N",
+        "Angle_deg",
+        "WindSpeed_m_s",
+        "WindSource"
+      ],
       ...readings.map((r) => [
         r.time,
         r.force_N,
         r.angle_deg,
-        windSpeed,
-        "SIMULATED"
+        r.wind_speed_m_s,
+        r.wind_source
       ])
     ];
 
@@ -592,22 +1589,30 @@ export default function App() {
       ).join(",")
     ).join("\n");
 
-    const url = URL.createObjectURL(
-      new Blob([csv], { type: "text/csv" })
+    const blob = new Blob(
+      [csv],
+      { type: "text/csv;charset=utf-8;" }
     );
 
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
+
     link.href = url;
     link.download = "wind-tunnel-readings.csv";
-    link.click();
 
-    URL.revokeObjectURL(url);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+    setMessage("CSV export created");
   }
 
   return (
     <main className="app-shell">
 
-      {/* Header */}
+      {/* HEADER */}
       <header className="topbar">
         <div className="brand">
           <div className="brand-icon"><Wind /></div>
@@ -620,17 +1625,19 @@ export default function App() {
 
         <div className={`connection-pill ${connected ? "online" : ""}`}>
           {connected ? <Wifi size={15} /> : <WifiOff size={15} />}
-          {connected ? "ESP32 ONLINE" : "OFFLINE"}
+          {connected
+            ? "ESP32 ONLINE"
+            : connecting
+            ? "CONNECTING"
+            : "OFFLINE"}
         </div>
       </header>
 
-      {/* Welcome */}
+      {/* WELCOME */}
       <section className="welcome-row">
         <div>
           <p className="eyebrow">ENGINEERING LABORATORY / 001</p>
-
           <h2>Wind Tunnel <span>Control Center</span></h2>
-
           <p className="muted">
             Monitor airflow. Test aerodynamics. Analyse performance.
           </p>
@@ -639,12 +1646,16 @@ export default function App() {
         <div className="system-clock">
           <span>SYSTEM STATUS</span>
           <strong>
-            {connected ? "LIVE TELEMETRY" : "AWAITING CONNECTION"}
+            {connected
+              ? "LIVE TELEMETRY"
+              : connecting
+              ? "CONNECTING"
+              : "AWAITING CONNECTION"}
           </strong>
         </div>
       </section>
 
-      {/* Statistics */}
+      {/* STATISTICS */}
       <section className="stats-grid">
 
         <article className="stat-card">
@@ -705,12 +1716,12 @@ export default function App() {
             {fanOn === null ? "UNKNOWN" : fanOn ? "ON" : "OFF"}
           </strong>
 
-          <p>Manual AC fan · dashboard does not control it</p>
+          <p>Fan status reported by ESP32</p>
         </article>
 
       </section>
 
-      {/* Main visualizations */}
+      {/* MAIN VISUALIZATIONS */}
       <section className="main-grid">
 
         <article className="panel simulation-panel">
@@ -737,21 +1748,62 @@ export default function App() {
             >
               <CarFront size={16} /> Car test
             </button>
+
+            {mode === "car" && (
+              <select
+                className="text-field"
+                value={carModel}
+                onChange={(e) =>
+                  setCarModel(e.target.value as CarModelId)
+                }
+              >
+                <option value="ferrari-2026">
+                  2026 Ferrari F1
+                </option>
+
+                <option value="manthey-porsche">
+                  Porsche 911 GT3 RS Manthey
+                </option>
+              </select>
+            )}
           </div>
 
-          <div className="three-view">
-            <Canvas camera={{ position: [5, 3.5, 6], fov: 48 }}>
-              <TunnelModel
-                mode={mode}
-                angle={targetAngle}
-                speed={windSpeed}
-              />
-            </Canvas>
+          
+<div className="three-view" ref={threeViewRef}>
+  <button
+    className="fullscreen-button"
+    onClick={toggleFullscreen}
+    title={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+    aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+  >
+    {isFullscreen ? (
+      <Minimize2 size={17} />
+    ) : (
+      <Maximize2 size={17} />
+    )}
 
-            <div className="view-hint">
-              DRAG TO ROTATE · SCROLL TO ZOOM
-            </div>
-          </div>
+    <span>{isFullscreen ? "EXIT FULLSCREEN" : "FULLSCREEN"}</span>
+  </button>
+
+  <Canvas
+    camera={{ position: [5, 3.5, 6], fov: 48 }}
+    style={{ width: "100%", height: "100%" }}
+  >
+    <TunnelModel
+      mode={mode}
+      angle={targetAngle}
+      speed={windSpeed}
+      carModel={carModel}
+      carBounds={carBounds}
+      onCarBounds={setCarBounds}
+    />
+  </Canvas>
+
+  <div className="view-hint">
+    DRAG TO ROTATE · SCROLL TO ZOOM
+  </div>
+</div>
+
 
           <div className="flow-speed-control">
             <div>
@@ -767,10 +1819,14 @@ export default function App() {
               value={windSpeed}
               onChange={(e) => setWindSpeed(Number(e.target.value))}
             />
+
+            <p className="muted small">
+              Animation speed only. No physical wind-speed sensor is connected.
+            </p>
           </div>
         </article>
 
-        {/* 2D visualization */}
+        {/* 2D VISUALIZATION */}
         <article className="panel">
           <div className="panel-heading">
             <div>
@@ -795,14 +1851,11 @@ export default function App() {
               max="30"
               step="1"
               value={targetAngle}
-              onChange={(e) =>
-                changeAngle(Number(e.target.value))
-              }
+              onChange={(e) => changeAngle(Number(e.target.value))}
             />
 
             <div className="range-labels">
               <span>-15°</span>
-              <span>0°</span>
               <span>30°</span>
             </div>
 
@@ -822,12 +1875,17 @@ export default function App() {
               Simulation target only. Physical adjustment requires
               a suitable wing mount and servo.
             </p>
+
+            <p className="muted small">
+              The pressure colours and downforce arrow illustrate an
+              inverted-wing concept; they are not measured pressure values.
+            </p>
           </div>
         </article>
 
       </section>
 
-      {/* Charts and connection */}
+      {/* CHARTS AND CONNECTION */}
       <section className="bottom-grid">
 
         <article className="panel">
@@ -863,13 +1921,14 @@ export default function App() {
             className="text-field"
             value={wsUrl}
             onChange={(e) => setWsUrl(e.target.value)}
+            disabled={connected || connecting}
           />
 
           <div className="connection-actions">
             <button
               className="primary-button"
               onClick={connect}
-              disabled={connected}
+              disabled={connected || connecting}
             >
               <Wifi size={16} /> Connect
             </button>
@@ -877,7 +1936,7 @@ export default function App() {
             <button
               className="secondary-button"
               onClick={disconnect}
-              disabled={!connected}
+              disabled={!connected && !connecting}
             >
               Disconnect
             </button>
@@ -888,7 +1947,7 @@ export default function App() {
 
       </section>
 
-      {/* Experiment management */}
+      {/* EXPERIMENT MANAGEMENT */}
       <section className="panel experiment-panel">
         <div className="panel-heading">
           <div>
@@ -963,4 +2022,3 @@ export default function App() {
     </main>
   );
 }
-  
