@@ -937,3 +937,441 @@ input[type="range"] {
     height: 100dvh;
   }
 }
+
+/* =========================================
+   ACTIVE AERO + RACE SIMULATOR
+========================================= */
+
+.page-navigation {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+  margin-right: 16px;
+}
+
+.page-navigation button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 13px;
+  border: 1px solid #294056;
+  border-radius: 8px;
+  background: #142235;
+  color: #91a9be;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .6px;
+}
+
+.page-navigation button.active {
+  color: #69e1ff;
+  background: #123347;
+  border-color: #277b9a;
+}
+
+.active-aero-page {
+  display: grid;
+  gap: 16px;
+  padding-top: 30px;
+}
+
+.aero-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.aero-heading h2 {
+  margin: 9px 0;
+  font-size: clamp(25px, 4vw, 38px);
+}
+
+.aero-heading h2 span {
+  color: #55dcff;
+}
+
+.aero-toolbar {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 20px;
+}
+
+.aero-selector {
+  display: grid;
+  gap: 9px;
+  min-width: 190px;
+}
+
+.aero-selector label {
+  color: #819bb1;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+
+.aero-toolbar > button {
+  margin-left: auto;
+}
+
+.aero-race-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.race-scene {
+  position: relative;
+  min-height: 280px;
+  overflow: hidden;
+  border: 1px solid #29445b;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #152e45, #091421 68%);
+}
+
+.race-scene::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 35px,
+    #ffffff06 36px 37px
+  );
+}
+
+.race-skyline,
+.race-status {
+  position: absolute;
+  z-index: 2;
+  left: 15px;
+  right: 15px;
+  display: flex;
+  justify-content: space-between;
+  color: #9bb8cb;
+  font-size: 9px;
+  letter-spacing: 1px;
+}
+
+.race-skyline {
+  top: 15px;
+}
+
+.race-status {
+  bottom: 14px;
+  color: #5ddfff;
+  font-weight: 800;
+}
+
+.race-track {
+  position: absolute;
+  left: -5%;
+  right: -5%;
+  top: 85px;
+  height: 125px;
+  transform: skewY(-5deg);
+  background: #1a2733;
+  border-top: 4px solid #758b9b;
+  border-bottom: 4px solid #758b9b;
+}
+
+.track-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 57px;
+  border-top: 3px dashed #d6dce1;
+  opacity: .75;
+}
+
+.race-car {
+  position: absolute;
+  width: 160px;
+  height: 38px;
+  z-index: 2;
+}
+
+.race-car-main {
+  top: 18px;
+  left: 28%;
+  animation: raceMove 3.5s ease-in-out infinite alternate;
+}
+
+.race-car-other {
+  top: 72px;
+  left: 56%;
+  transform: scale(.75);
+  opacity: .8;
+  animation: raceMove 4.2s ease-in-out infinite alternate-reverse;
+}
+
+.race-car-body {
+  position: absolute;
+  left: 12px;
+  top: 13px;
+  width: 130px;
+  height: 17px;
+  border-radius: 65% 35% 30% 30%;
+  background: linear-gradient(90deg, #e8f5ff, #e02e50);
+  box-shadow: 0 0 18px #ff426c55;
+}
+
+.race-car-wing {
+  position: absolute;
+  z-index: 2;
+  left: 119px;
+  top: 5px;
+  width: 32px;
+  height: 5px;
+  background: #b9eaff;
+}
+
+.race-wheel {
+  position: absolute;
+  top: 23px;
+  width: 17px;
+  height: 17px;
+  border: 3px solid #73899b;
+  border-radius: 50%;
+  background: #050b12;
+}
+
+.front-wheel {
+  left: 27px;
+}
+
+.rear-wheel {
+  left: 113px;
+}
+
+.f1-scene .race-car-body {
+  background: linear-gradient(90deg, #e7e7e7, #d51e36);
+}
+
+.gt3-scene .race-car-body {
+  background: linear-gradient(90deg, #e8f5ff, #168dcd);
+}
+
+@keyframes raceMove {
+  from { margin-left: -12px; }
+  to { margin-left: 22px; }
+}
+
+.active-car-visual {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid #28445a;
+  border-radius: 12px;
+  background:
+    radial-gradient(ellipse at center, #17364c, #081522 72%);
+}
+
+.active-car-visual svg {
+  display: block;
+  width: 100%;
+}
+
+.active-wing {
+  transition: transform .45s ease-in-out;
+}
+
+.aero-air-stream {
+  position: absolute;
+  z-index: 1;
+  left: -20%;
+  width: 140%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #4bdcff, transparent);
+  opacity: .75;
+  animation: aeroStream 2s linear infinite;
+}
+
+.stream-one { top: 32%; }
+.stream-two { top: 48%; animation-delay: -.7s; }
+.stream-three { top: 68%; animation-delay: -1.3s; }
+
+@keyframes aeroStream {
+  from { transform: translateX(-15%); }
+  to { transform: translateX(15%); }
+}
+
+.aero-model-label {
+  padding: 9px 13px;
+  border-top: 1px solid #29445b;
+  color: #83a8c0;
+  font-size: 9px;
+  letter-spacing: 1px;
+}
+
+.aero-wing-readout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 0;
+  color: #91a9be;
+  font-size: 10px;
+  letter-spacing: 1px;
+}
+
+.aero-wing-readout strong {
+  color: #62e1ff;
+  font-size: 21px;
+}
+
+.aero-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+}
+
+.aero-mode-value {
+  font-size: 25px !important;
+  color: #5de2ff !important;
+}
+
+.aero-controls-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.aero-control {
+  display: grid;
+  gap: 13px;
+  margin: 22px 0;
+}
+
+.aero-control .control-title {
+  gap: 12px;
+}
+
+.brake-active {
+  color: white;
+  border-color: #ff6475;
+  background: #a62b42;
+}
+
+.wing-diagram {
+  overflow: hidden;
+  border: 1px solid #29445b;
+  border-radius: 10px;
+  background: #0a1725;
+}
+
+.wing-diagram svg {
+  display: block;
+  width: 100%;
+}
+
+.wing-diagram g {
+  transition: transform .4s ease;
+}
+
+.aero-explain-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 18px;
+  margin: 20px 0;
+}
+
+.aero-explain-grid p {
+  color: #849db1;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.pressure-blue,
+.pressure-red,
+.pressure-cyan {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .8px;
+}
+
+.pressure-blue { color: #4c9fff; }
+.pressure-red { color: #ff886b; }
+.pressure-cyan { color: #51dcff; }
+
+@media (max-width: 900px) {
+  .aero-race-grid,
+  .aero-controls-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .aero-stats-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .page-navigation {
+    order: 3;
+    width: 100%;
+    margin: 14px 0 0;
+  }
+
+  .topbar {
+    flex-wrap: wrap;
+  }
+
+  .page-navigation button {
+    flex: 1;
+    justify-content: center;
+  }
+
+  .aero-heading {
+    align-items: start;
+    flex-direction: column;
+  }
+
+  .aero-stats-grid {
+    gap: 9px;
+  }
+
+  .aero-toolbar > button {
+    margin-left: 0;
+  }
+
+  .aero-explain-grid {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+}
+.active-car-3d {
+  height: 300px;
+  overflow: hidden;
+  position: relative;
+}
+
+.aero-video-section {
+  margin-top: 24px;
+}
+
+.aero-video-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.aero-video-card video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background: #030912;
+  border-radius: 12px;
+}
+
+.video-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+@media (max-width: 760px) {
+  .aero-video-grid {
+    grid-template-columns: 1fr;
+  }
+}

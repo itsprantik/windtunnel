@@ -804,60 +804,62 @@ function TunnelModel({
 // ----------------------------------------------------
 
 
+
 function Flow2D({
   mode,
-  angle
+  angle,
+  carModel
 }: {
   mode: TestMode;
   angle: number;
+  carModel: CarModelId;
 }) {
-  const centerY = mode === "wing" ? 115 : 155;
+  const centerY = mode === "wing" ? 115 : 145;
 
-  const airflowPaths = Array.from({ length: 9 }, (_, i) => {
-    const startY = 24 + i * 23;
+  // Generate airflow lines that bend around the test object.
+  const airflowPaths = Array.from({ length: 13 }, (_, i) => {
+    const startY = 15 + i * 16;
     const side = startY < centerY ? -1 : 1;
-    const proximity = Math.exp(
-      -Math.abs(startY - centerY) / 90
-    );
 
     const points: string[] = [];
 
-    for (let j = 0; j <= 35; j++) {
-      const t = j / 35;
+    for (let j = 0; j <= 48; j++) {
+      const t = j / 48;
       const x = t * 700;
 
       const obstacle = Math.exp(
-        -Math.pow((x - 350) / (mode === "wing" ? 115 : 145), 2)
+        -Math.pow((x - 350) / (mode === "wing" ? 105 : 145), 2)
       );
+
+      const proximity = Math.exp(
+        -Math.abs(startY - centerY) / (mode === "wing" ? 75 : 90)
+      );
+
+      const wake = THREE.MathUtils.clamp((x - 425) / 230, 0, 1);
 
       let y = startY;
 
-      // Flow bends around the wing or car.
+      // Split airflow around the object.
       y += side * obstacle * proximity *
-        (mode === "wing" ? 23 + Math.abs(angle) * 0.8 : 28);
-
-      // Wake begins behind the object.
-      const wake = THREE.MathUtils.clamp(
-        (x - 440) / 220,
-        0,
-        1
-      );
+        (mode === "wing" ? 28 + Math.abs(angle) * 0.65 : 34);
 
       if (mode === "wing") {
-        y -= angle * 0.35 * wake;
+        // Angle-dependent wake.
+        y -= angle * 0.28 * wake;
 
-        // High-angle separation-like waviness.
-        if (Math.abs(angle) > 12 && x > 445) {
+        // Illustrative separation at higher angles.
+        if (Math.abs(angle) > 12 && x > 425) {
           y +=
-            Math.sin(x * 0.055 + i * 1.4) *
+            Math.sin(x * 0.052 + i * 1.35) *
             (Math.abs(angle) - 12) *
-            0.65 *
+            0.7 *
             wake;
         }
       } else {
+        // Disturbed wake behind the car.
         y +=
-          Math.sin(x * 0.045 + i) *
-          9 *
+          Math.sin(x * 0.042 + i * 1.15) *
+          10 *
           wake *
           proximity;
       }
@@ -868,280 +870,609 @@ function Flow2D({
     return `M ${points.join(" L ")}`;
   });
 
+  const isFerrari = carModel === "ferrari-2026";
+
   return (
     <div className="flow-scene">
       <div className="flow-label">
-        AIRFLOW BENDING & WAKE VISUALIZATION
+        {mode === "wing"
+          ? "AIRFOIL · ANGLE OF ATTACK · WAKE ANALYSIS"
+          : isFerrari
+          ? "FERRARI F1 · AERODYNAMIC SIDE PROFILE"
+          : "PORSCHE 911 GT3 RS · AERODYNAMIC SIDE PROFILE"}
       </div>
 
       <svg
         viewBox="0 0 700 230"
         className="flow-svg"
         role="img"
-        aria-label="Illustrative airflow around an aerodynamic model"
+        aria-label="Detailed illustrative airflow around the selected aerodynamic test object"
       >
         <defs>
+          <linearGradient id="flowBodyPaint" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#8deaff" />
+            <stop offset="45%" stopColor="#20b9e8" />
+            <stop offset="100%" stopColor="#07547e" />
+          </linearGradient>
+
+          <linearGradient id="flowGlass" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#d9f8ff" />
+            <stop offset="100%" stopColor="#387eaa" />
+          </linearGradient>
+
           <linearGradient id="wingHighPressure" x1="0" x2="1">
-            <stop offset="0%" stopColor="#ff8055" stopOpacity="0.05" />
+            <stop offset="0%" stopColor="#ff8055" stopOpacity="0.04" />
             <stop offset="50%" stopColor="#ff654f" stopOpacity="0.48" />
-            <stop offset="100%" stopColor="#ff8055" stopOpacity="0.05" />
+            <stop offset="100%" stopColor="#ff8055" stopOpacity="0.04" />
           </linearGradient>
 
           <linearGradient id="wingLowPressure" x1="0" x2="1">
-            <stop offset="0%" stopColor="#258cff" stopOpacity="0.05" />
+            <stop offset="0%" stopColor="#258cff" stopOpacity="0.04" />
             <stop offset="50%" stopColor="#29c8ff" stopOpacity="0.45" />
-            <stop offset="100%" stopColor="#258cff" stopOpacity="0.05" />
+            <stop offset="100%" stopColor="#258cff" stopOpacity="0.04" />
           </linearGradient>
 
-          <filter id="airGlow">
+          <filter id="flowGlow">
             <feGaussianBlur stdDeviation="2" result="blur" />
             <feMerge>
               <feMergeNode in="blur" />
               <feMergeNode in="SourceGraphic" />
             </feMerge>
           </filter>
+
+          <filter id="carShadow">
+            <feGaussianBlur stdDeviation="4" />
+          </filter>
         </defs>
 
-        {/* Illustrative pressure regions */}
+        {/* Pressure concept regions for wing mode */}
         {mode === "wing" && (
           <>
             <ellipse
               cx="350"
-              cy="78"
-              rx="145"
-              ry="25"
+              cy="80"
+              rx="150"
+              ry="27"
               fill="url(#wingHighPressure)"
             />
-
             <ellipse
               cx="350"
               cy="151"
-              rx="145"
-              ry="25"
+              rx="150"
+              ry="27"
               fill="url(#wingLowPressure)"
             />
           </>
         )}
 
-        {/* Curved airflow */}
+        {/* Airflow behind the object */}
         {airflowPaths.map((path, i) => (
           <path
             key={i}
             d={path}
             className="air-line"
             fill="none"
-            filter="url(#airGlow)"
-            strokeWidth="1.7"
+            filter="url(#flowGlow)"
+            strokeWidth={i % 3 === 0 ? 2 : 1.5}
             style={{
-              animationDelay: `${i * -0.32}s`
+              animationDelay: `${i * -0.24}s`,
+              opacity: i % 3 === 0 ? 0.95 : 0.65
             }}
           />
         ))}
 
-        {/* WING MODEL */}
+        {/* WING TEST */}
         {mode === "wing" && (
-          <g transform={`translate(350 115) rotate(${-angle})`}>
-            {/* Airfoil body */}
+          <g transform={`translate(350 115) rotate(${angle})`}>
+            {/* Wing support and mounting base */}
             <path
-              d="
-                M -112 0
-                C -94 -10 -65 -20 -28 -19
-                C 22 -17 70 -7 112 0
-                C 72 8 22 18 -28 15
-                C -65 12 -94 5 -112 0
-                Z
-              "
-              fill="#d7f3ff"
-              stroke="#42d9ff"
-              strokeWidth="2.2"
-            />
-
-            {/* Upper surface highlight */}
-            <path
-              d="M -90 -8 C -40 -23 40 -15 100 -2"
-              stroke="#ffffff"
-              strokeWidth="2"
-              opacity="0.8"
-              fill="none"
-            />
-
-            {/* Wing chord */}
-            <path
-              d="M -112 0 L 112 0"
-              stroke="#2388b9"
-              strokeDasharray="5 5"
-              strokeWidth="1"
-              opacity="0.7"
-            />
-
-            {/* Wing support */}
-            <path
-              d="M -5 15 L -5 46 L 5 46 L 5 15"
+              d="M -5 12 L -5 56 L 5 56 L 5 12"
               fill="#397d9c"
               stroke="#8ee8ff"
+              strokeWidth="1.5"
             />
 
             <path
-              d="M -35 46 L 25 46"
+              d="M -34 56 L 34 56"
               stroke="#8ee8ff"
-              strokeWidth="4"
+              strokeWidth="5"
+              strokeLinecap="round"
             />
-          </g>
-        )}
 
-        {/* CAR MODEL */}
-        {mode === "car" && (
-          <g transform="translate(350 164)">
-            {/* Shadow */}
-            <ellipse
-              cx="0"
-              cy="9"
-              rx="137"
-              ry="13"
-              fill="#020b14"
+            {/* Airfoil: rounded leading edge, tapered trailing edge */}
+            <path
+              d="
+                M -125 0
+                C -111 -8 -87 -16 -54 -18
+                C -15 -21 40 -12 88 -4
+                C 108 -1 120 0 125 0
+                C 105 5 75 10 40 12
+                C -12 15 -63 9 -99 4
+                C -113 2 -122 1 -125 0
+                Z
+              "
+              fill="url(#flowBodyPaint)"
+              stroke="#8deaff"
+              strokeWidth="2.2"
+              strokeLinejoin="round"
+            />
+
+            {/* Surface highlight */}
+            <path
+              d="M -105 -5 C -55 -21 18 -15 100 -3"
+              fill="none"
+              stroke="#f0fdff"
+              strokeWidth="2"
+              opacity="0.8"
+            />
+
+            {/* Trailing-edge detail */}
+            <path
+              d="M 88 -4 L 125 0 L 88 8"
+              fill="none"
+              stroke="#d8f7ff"
+              strokeWidth="1.2"
+              opacity="0.8"
+            />
+
+            {/* Chord line */}
+            <path
+              d="M -125 0 L 125 0"
+              stroke="#ffffff"
+              strokeDasharray="5 5"
+              strokeWidth="1"
               opacity="0.55"
             />
 
-            {/* Main body and nose */}
-            <path
-              d="
-                M -130 0
-                L -116 -19
-                L -78 -29
-                L -48 -48
-                Q -35 -58 -12 -58
-                L 45 -58
-                Q 64 -56 79 -34
-                L 112 -25
-                Q 130 -17 137 0
-                Z
-              "
-              fill="#28bde9"
-              stroke="#b8edff"
-              strokeWidth="2.2"
-            />
-
-            {/* Cabin windshield and windows */}
-            <path
-              d="
-                M -66 -30
-                L -40 -52
-                Q -30 -58 -12 -56
-                L 8 -56
-                L 8 -30
-                Z
-              "
-              fill="#b9efff"
-              stroke="#e3faff"
-              strokeWidth="1.5"
-            />
-
-            <path
-              d="
-                M 14 -56
-                L 44 -54
-                Q 58 -49 69 -30
-                L 14 -30
-                Z
-              "
-              fill="#85cbe5"
-              stroke="#e3faff"
-              strokeWidth="1.5"
-            />
-
-            {/* Hood highlight */}
-            <path
-              d="M -110 -18 Q -65 -31 -20 -28"
-              fill="none"
-              stroke="#a8efff"
-              strokeWidth="2"
-            />
-
-            {/* Front splitter */}
-            <path
-              d="M -127 0 L -145 7 L -95 7"
-              fill="none"
-              stroke="#c3eaff"
-              strokeWidth="5"
-            />
-
-            {/* Rear spoiler */}
-            <path
-              d="M 92 -27 L 92 -62 M 78 -62 L 116 -62"
-              fill="none"
-              stroke="#bceeff"
-              strokeWidth="4"
-            />
-
-            {/* Wheels */}
-            {[-78, 78].map((x) => (
-              <g key={x}>
-                <circle
-                  cx={x}
-                  cy="0"
-                  r="19"
-                  fill="#101a27"
-                  stroke="#526e84"
-                  strokeWidth="3"
-                />
-
-                <circle
-                  cx={x}
-                  cy="0"
-                  r="9"
-                  fill="#8bbbd2"
-                  stroke="#d9f7ff"
-                  strokeWidth="2"
-                />
-
-                <circle
-                  cx={x}
-                  cy="0"
-                  r="3"
-                  fill="#e5faff"
-                />
-              </g>
-            ))}
-
-            {/* Headlights */}
-            <path
-              d="M -124 -16 L -111 -20"
-              stroke="#e8fbff"
-              strokeWidth="4"
-              strokeLinecap="round"
-            />
-
-            {/* Rear lights */}
-            <path
-              d="M 123 -18 L 130 -12"
-              stroke="#ff5b68"
-              strokeWidth="4"
-              strokeLinecap="round"
+            {/* Quarter-chord reference */}
+            <circle
+              cx="-62"
+              cy="0"
+              r="4"
+              fill="#ffbd77"
+              stroke="#ffffff"
+              strokeWidth="1"
             />
           </g>
         )}
 
-        {/* Downforce concept arrow */}
+        {/* CAR TEST */}
+        {mode === "car" && (
+          <g transform="translate(350 171)">
+
+            {/* Ground shadow */}
+            <ellipse
+              cx="0"
+              cy="5"
+              rx="165"
+              ry="12"
+              fill="#020914"
+              opacity="0.65"
+              filter="url(#carShadow)"
+            />
+
+            {isFerrari ? (
+              <>
+                {/* F1 floor and undertray */}
+                <path
+                  d="M -115 -8 L -85 -17 L 90 -17 L 135 -8 L 125 0 L -125 0 Z"
+                  fill="#142a3e"
+                  stroke="#5ebbdc"
+                  strokeWidth="1.5"
+                />
+
+                {/* Main chassis and nose */}
+                <path
+                  d="
+                    M -158 -15
+                    L -142 -21
+                    L -110 -23
+                    L -86 -31
+                    L -68 -37
+                    L -35 -42
+                    L 15 -43
+                    L 55 -37
+                    L 82 -29
+                    L 112 -25
+                    L 137 -15
+                    L 145 -7
+                    L 115 -5
+                    L 85 -10
+                    L 30 -12
+                    L -30 -10
+                    L -95 -9
+                    L -145 -8
+                    Z
+                  "
+                  fill="url(#flowBodyPaint)"
+                  stroke="#b6efff"
+                  strokeWidth="2"
+                  strokeLinejoin="round"
+                />
+
+                {/* Front nose highlight */}
+                <path
+                  d="M -154 -17 L -104 -22 L -77 -31"
+                  fill="none"
+                  stroke="#e4fbff"
+                  strokeWidth="2"
+                />
+
+                {/* Cockpit */}
+                <path
+                  d="
+                    M -39 -42
+                    L -27 -54
+                    Q -19 -60 -5 -59
+                    L 24 -56
+                    Q 36 -54 44 -40
+                    L 45 -34
+                    L -34 -34
+                    Z
+                  "
+                  fill="#17364d"
+                  stroke="#bcefff"
+                  strokeWidth="2"
+                />
+
+                {/* Driver helmet */}
+                <circle
+                  cx="4"
+                  cy="-49"
+                  r="8"
+                  fill="#ffb35e"
+                  stroke="#fff0d4"
+                  strokeWidth="1.5"
+                />
+
+                {/* Halo */}
+                <path
+                  d="M -30 -39 Q -27 -67 5 -65 Q 34 -65 43 -39"
+                  fill="none"
+                  stroke="#c8e4ed"
+                  strokeWidth="3.5"
+                />
+                <path
+                  d="M 5 -65 L 5 -54"
+                  stroke="#c8e4ed"
+                  strokeWidth="3"
+                />
+
+                {/* Sidepod */}
+                <path
+                  d="
+                    M 33 -32
+                    L 86 -29
+                    Q 107 -26 115 -17
+                    L 82 -13
+                    L 43 -17
+                    Z
+                  "
+                  fill="#1597c5"
+                  stroke="#9ceaff"
+                  strokeWidth="1.5"
+                />
+
+                {/* Engine cover */}
+                <path
+                  d="M 40 -39 L 75 -34 L 96 -27 L 57 -29 Z"
+                  fill="#52d6f4"
+                  stroke="#d5f8ff"
+                  strokeWidth="1"
+                />
+
+                {/* Front wing assembly */}
+                <path
+                  d="M -174 -8 Q -137 -14 -105 -8 L -100 -4 L -177 -2 Z"
+                  fill="#152d43"
+                  stroke="#a5eaff"
+                  strokeWidth="2"
+                />
+                <path
+                  d="M -172 -1 L -110 -1"
+                  stroke="#47c8f0"
+                  strokeWidth="3"
+                />
+
+                {/* Rear wing supports */}
+                <path
+                  d="M 105 -23 L 111 -57 M 128 -20 L 133 -57"
+                  stroke="#c4efff"
+                  strokeWidth="3"
+                />
+
+                {/* Rear wing */}
+                <path
+                  d="M 94 -59 L 157 -59 L 165 -54 L 91 -53 Z"
+                  fill="#142b42"
+                  stroke="#bcefff"
+                  strokeWidth="2"
+                />
+                <path
+                  d="M 99 -52 L 160 -52"
+                  stroke="#49c9f1"
+                  strokeWidth="2"
+                />
+
+                {/* F1 wheels */}
+                {[-92, 94].map((x) => (
+                  <g key={x}>
+                    <ellipse
+                      cx={x}
+                      cy="-7"
+                      rx="19"
+                      ry="24"
+                      fill="#101820"
+                      stroke="#415a6b"
+                      strokeWidth="2"
+                    />
+                    <ellipse
+                      cx={x}
+                      cy="-7"
+                      rx="10"
+                      ry="14"
+                      fill="#91b5c7"
+                      stroke="#d9f5ff"
+                      strokeWidth="2"
+                    />
+                    <ellipse
+                      cx={x}
+                      cy="-7"
+                      rx="4"
+                      ry="7"
+                      fill="#263c4e"
+                    />
+                  </g>
+                ))}
+
+                {/* Front and rear suspension */}
+                <path
+                  d="M -90 -15 L -73 -32 M 92 -15 L 77 -30"
+                  stroke="#d8f1fa"
+                  strokeWidth="2"
+                />
+              </>
+            ) : (
+              <>
+                {/* Porsche GT3 lower floor */}
+                <path
+                  d="M -143 -5 L -122 -12 L 119 -12 L 145 -4 L 133 1 L -142 1 Z"
+                  fill="#18344a"
+                  stroke="#78d7f2"
+                  strokeWidth="1.5"
+                />
+
+                {/* GT3 body silhouette */}
+                <path
+                  d="
+                    M -153 -8
+                    L -144 -22
+                    Q -137 -29 -113 -32
+                    L -82 -37
+                    L -57 -56
+                    Q -45 -67 -23 -67
+                    L 38 -65
+                    Q 62 -64 79 -44
+                    L 94 -32
+                    L 126 -26
+                    Q 144 -20 151 -8
+                    L 143 -2
+                    L -145 -2
+                    Z
+                  "
+                  fill="url(#flowBodyPaint)"
+                  stroke="#b6efff"
+                  strokeWidth="2"
+                  strokeLinejoin="round"
+                />
+
+                {/* Roof and side windows */}
+                <path
+                  d="
+                    M -52 -53
+                    L -37 -64
+                    Q -27 -69 -12 -66
+                    L -5 -44
+                    L -66 -42
+                    Z
+                  "
+                  fill="url(#flowGlass)"
+                  stroke="#e1faff"
+                  strokeWidth="1.5"
+                />
+
+                <path
+                  d="
+                    M 1 -65
+                    L 37 -62
+                    Q 54 -59 69 -42
+                    L 6 -43
+                    Z
+                  "
+                  fill="#4c91b6"
+                  stroke="#d6f5ff"
+                  strokeWidth="1.5"
+                />
+
+                {/* Roof highlight */}
+                <path
+                  d="M -35 -63 Q 5 -72 40 -60"
+                  fill="none"
+                  stroke="#e8fcff"
+                  strokeWidth="2"
+                />
+
+                {/* Front hood */}
+                <path
+                  d="M -137 -25 Q -106 -34 -76 -35"
+                  fill="none"
+                  stroke="#e4fbff"
+                  strokeWidth="2"
+                />
+
+                {/* Door and side intake */}
+                <path
+                  d="M -3 -39 L -3 -13 L 45 -12"
+                  fill="none"
+                  stroke="#7cd9f2"
+                  strokeWidth="1.2"
+                  opacity="0.8"
+                />
+
+                <path
+                  d="M 49 -30 L 76 -27 L 68 -19 L 44 -20 Z"
+                  fill="#12364d"
+                  stroke="#7cd9f2"
+                  strokeWidth="1"
+                />
+
+                {/* Side skirt */}
+                <path
+                  d="M -95 -5 L 104 -5 L 121 -2 L -112 -2 Z"
+                  fill="#142d43"
+                  stroke="#65cce9"
+                  strokeWidth="1.5"
+                />
+
+                {/* Front splitter */}
+                <path
+                  d="M -145 -7 L -167 -2 L -110 -2"
+                  fill="none"
+                  stroke="#c9f1ff"
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                />
+
+                {/* Rear diffuser */}
+                <path
+                  d="M 115 -4 L 147 0 L 119 1"
+                  fill="none"
+                  stroke="#a8e8ff"
+                  strokeWidth="2"
+                />
+
+                {/* GT3 rear wing supports */}
+                <path
+                  d="M 94 -32 L 100 -62 M 124 -27 L 130 -62"
+                  stroke="#d4f3ff"
+                  strokeWidth="3"
+                />
+
+                {/* GT3 rear wing */}
+                <path
+                  d="M 80 -65 L 151 -65 L 163 -60 L 80 -59 Z"
+                  fill="#162c40"
+                  stroke="#bcefff"
+                  strokeWidth="2"
+                />
+
+                {/* Mirrors */}
+                <path
+                  d="M -42 -38 L -50 -43 L -60 -41"
+                  fill="none"
+                  stroke="#d4f5ff"
+                  strokeWidth="3"
+                />
+
+                {/* GT3 wheels */}
+                {[-88, 91].map((x) => (
+                  <g key={x}>
+                    <circle
+                      cx={x}
+                      cy="-5"
+                      r="21"
+                      fill="#101820"
+                      stroke="#465f72"
+                      strokeWidth="2.5"
+                    />
+                    <circle
+                      cx={x}
+                      cy="-5"
+                      r="12"
+                      fill="#8caebe"
+                      stroke="#e0f5ff"
+                      strokeWidth="2"
+                    />
+                    <circle
+                      cx={x}
+                      cy="-5"
+                      r="5"
+                      fill="#243e50"
+                    />
+                    <circle
+                      cx={x}
+                      cy="-5"
+                      r="2"
+                      fill="#dffaff"
+                    />
+                  </g>
+                ))}
+
+                {/* Headlight */}
+                <path
+                  d="M -143 -24 Q -130 -30 -118 -26"
+                  fill="none"
+                  stroke="#e8fbff"
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                />
+
+                {/* Rear light */}
+                <path
+                  d="M 137 -24 L 147 -18"
+                  stroke="#ff5665"
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                />
+              </>
+            )}
+          </g>
+        )}
+
+        {/* Downforce arrow */}
         {mode === "wing" && (
-          <g transform="translate(350 178)">
+          <g transform="translate(350 181)">
             <path
-              d="M 0 -3 L 0 24 M -8 16 L 0 25 L 8 16"
+              d="M 0 -3 L 0 21 M -7 14 L 0 22 L 7 14"
               stroke="#ff9b62"
-              strokeWidth="3"
+              strokeWidth="2.5"
               fill="none"
               strokeLinecap="round"
             />
-
             <text
-              x="15"
-              y="20"
+              x="13"
+              y="17"
               fill="#ffb17f"
               fontSize="10"
+              fontWeight="600"
             >
               DOWNFORCE CONCEPT
             </text>
           </g>
         )}
+
+        {/* Direction label */}
+        <g>
+          <path
+            d="M 18 12 L 62 12 M 54 6 L 62 12 L 54 18"
+            fill="none"
+            stroke="#73dfff"
+            strokeWidth="1.5"
+          />
+          <text x="18" y="30" fill="#79cde9" fontSize="9">
+            INLET
+          </text>
+
+          <path
+            d="M 638 12 L 682 12 M 674 6 L 682 12 L 674 18"
+            fill="none"
+            stroke="#73dfff"
+            strokeWidth="1.5"
+          />
+          <text x="638" y="30" fill="#79cde9" fontSize="9">
+            OUTLET
+          </text>
+        </g>
       </svg>
 
       <div className="flow-legend">
@@ -1159,7 +1490,6 @@ function Flow2D({
               />
               Higher-pressure concept
             </span>
-
             <span>
               <i
                 className="legend-dot"
@@ -1250,11 +1580,358 @@ function isTelemetry(value: unknown): value is Telemetry {
   );
 }
 
+function ActiveAeroPage() {
+  const [raceMode, setRaceMode] = useState<"F1" | "GT3">("F1");
+  const [vehicle, setVehicle] = useState<"mclaren" | "bugatti">("mclaren");
+  const [throttle, setThrottle] = useState(72);
+  const [speed, setSpeed] = useState(240);
+  const [braking, setBraking] = useState(false);
+  const [activeAero, setActiveAero] = useState(true);
+  const [wingAngle, setWingAngle] = useState(12);
+
+  const isF1 = raceMode === "F1";
+
+  const effectiveWingAngle = braking
+    ? vehicle === "bugatti" ? 55 : 35
+    : activeAero
+    ? wingAngle + throttle * 0.08
+    : 0;
+
+  // Illustrative simulation values, not measured aerodynamic data.
+  const downforce = Math.round(
+    (speed / 300) ** 2 *
+    (isF1 ? 1250 : 850) *
+    (0.35 + throttle / 100 * 0.65) *
+    (1 + effectiveWingAngle / 90)
+  );
+
+  const vehicleName = vehicle === "mclaren"
+    ? "McLaren P1"
+    : "Bugatti Veyron";
+
+  return (
+    <main className="active-aero-page">
+      <section className="aero-heading">
+        <div>
+          <p className="eyebrow">ADVANCED AERODYNAMICS / 002</p>
+          <h2>Active Aero <span>Race Simulator</span></h2>
+          <p className="muted">
+            Explore active aerodynamic systems, race airflow and
+            simulated downforce behaviour.
+          </p>
+        </div>
+        <span className="simulation-tag">SIMULATION MODE</span>
+      </section>
+
+      <section className="aero-toolbar panel">
+        <div className="aero-selector">
+          <label>RACE CONFIGURATION</label>
+          <div className="mode-switch">
+            <button
+              className={isF1 ? "selected" : ""}
+              onClick={() => setRaceMode("F1")}
+            >
+              F1 RACE
+            </button>
+            <button
+              className={!isF1 ? "selected" : ""}
+              onClick={() => setRaceMode("GT3")}
+            >
+              GT3 RACE
+            </button>
+          </div>
+        </div>
+
+        <div className="aero-selector">
+          <label>ACTIVE AERO VEHICLE</label>
+          <select
+            className="text-field"
+            value={vehicle}
+            onChange={(e) =>
+              setVehicle(e.target.value as "mclaren" | "bugatti")
+            }
+          >
+            <option value="mclaren">McLaren P1</option>
+            <option value="bugatti">Bugatti Veyron</option>
+          </select>
+        </div>
+
+        <button
+          className={activeAero ? "primary-button" : "secondary-button"}
+          onClick={() => setActiveAero(!activeAero)}
+        >
+          {activeAero ? "ACTIVE AERO ON" : "ACTIVE AERO OFF"}
+        </button>
+      </section>
+
+      <section className="aero-race-grid">
+        <article className="panel aero-race-panel">
+          <div className="panel-heading">
+            <div>
+              <p className="eyebrow">RACE ENVIRONMENT</p>
+              <h3>{isF1 ? "Formula Racing" : "GT3 Circuit Racing"}</h3>
+            </div>
+            <span className="simulation-tag">LIVE DEMO</span>
+          </div>
+
+          <div className={`race-scene ${isF1 ? "f1-scene" : "gt3-scene"}`}>
+            <div className="race-skyline">
+              <span>WT RACE SIMULATION</span>
+              <span>{raceMode} · LAP 08</span>
+            </div>
+
+            <div className="race-track">
+              <div className="track-line" />
+              <div className="race-car race-car-main">
+                <div className="race-car-wing" />
+                <div className="race-car-body" />
+                <div className="race-wheel front-wheel" />
+                <div className="race-wheel rear-wheel" />
+              </div>
+              <div className="race-car race-car-other">
+                <div className="race-car-wing" />
+                <div className="race-car-body" />
+                <div className="race-wheel front-wheel" />
+                <div className="race-wheel rear-wheel" />
+              </div>
+            </div>
+
+            <div className="race-status">
+              <span>{isF1 ? "FORMULA 1" : "GT3 SERIES"}</span>
+              <span>{speed} KM/H</span>
+            </div>
+          </div>
+
+          <p className="muted small">
+            Illustrative race scene. This is not a live race feed or
+            a physics-accurate racing game.
+          </p>
+        </article>
+
+        <article className="panel aero-model-panel">
+          <div className="panel-heading">
+            <div>
+              <p className="eyebrow">ACTIVE AERODYNAMIC SYSTEM</p>
+              <h3>{vehicleName}</h3>
+            </div>
+            <span className="live-label">● ANIMATED</span>
+          </div>
+
+          <div className="active-car-visual active-car-3d">
+            <Canvas
+              camera={{ position: [3.5, 2.2, 4.5], fov: 42 }}
+              style={{ width: "100%", height: "100%" }}
+            >
+              <ambientLight intensity={1.5} />
+              <directionalLight position={[4, 5, 5]} intensity={2.2} />
+              <directionalLight position={[-4, 2, -3]} intensity={1} />
+
+              <CarModelGLB
+                model={vehicle === "mclaren" ? "mclarenp1" : "bugatti"}
+              />
+
+              <OrbitControls enableZoom enableRotate enablePan />
+            </Canvas>
+
+            <div className="aero-model-label">
+              {vehicleName} · ACTIVE AERO
+            </div>
+          </div>
+
+          <div className="aero-wing-readout">
+            <span>REAR WING POSITION</span>
+            <strong>{effectiveWingAngle.toFixed(1)}°</strong>
+          </div>
+
+          <p className="muted small">
+            Concept animation: actual active-aero mechanisms differ
+            between the McLaren P1 and Bugatti Veyron.
+          </p>
+        </article>
+      </section>
+
+      <section className="aero-video-section">
+        <div className="panel-heading">
+          <div>
+            <p className="eyebrow">RACE FOOTAGE</p>
+            <h3>Motorsport Video Gallery</h3>
+          </div>
+          <span className="simulation-tag">VIDEO PLAYER</span>
+        </div>
+
+        <div className="aero-video-grid">
+          <article className="panel aero-video-card">
+            <div className="video-heading">
+              <h3>FORMULA 1</h3>
+              <span>F1 CAR</span>
+            </div>
+
+            <video controls preload="metadata">
+              <source src="/videos/1.mp4" type="video/mp4" />
+              Your browser does not support video playback.
+            </video>
+          </article>
+
+          <article className="panel aero-video-card">
+            <div className="video-heading">
+              <h3>GT3 RACING</h3>
+              <span>GT3 CAR</span>
+            </div>
+
+            <video controls preload="metadata">
+              <source src="/videos/2.mp4" type="video/mp4" />
+              Your browser does not support video playback.
+            </video>
+          </article>
+        </div>
+      </section>
+
+      <section className="aero-stats-grid">
+        <article className="stat-card">
+          <div className="stat-head">SIMULATED DOWNFORCE</div>
+          <strong>{downforce.toLocaleString()}<small> N</small></strong>
+          <p>Illustrative aerodynamic estimate</p>
+        </article>
+
+        <article className="stat-card">
+          <div className="stat-head">VEHICLE SPEED</div>
+          <strong>{speed}<small> km/h</small></strong>
+          <p>Simulation control</p>
+        </article>
+
+        <article className="stat-card">
+          <div className="stat-head">THROTTLE</div>
+          <strong>{throttle}<small>%</small></strong>
+          <p>Driver input simulation</p>
+        </article>
+
+        <article className="stat-card">
+          <div className="stat-head">AERO MODE</div>
+          <strong className="aero-mode-value">
+            {braking ? "BRAKE" : activeAero ? "ACTIVE" : "OFF"}
+          </strong>
+          <p>{braking ? "High-drag braking concept" : "Variable aero concept"}</p>
+        </article>
+      </section>
+
+      <section className="aero-controls-grid">
+        <article className="panel">
+          <p className="eyebrow">DRIVER INPUTS</p>
+          <h3>Throttle & Speed</h3>
+
+          <div className="aero-control">
+            <div className="control-title">
+              <span>THROTTLE</span>
+              <strong>{throttle}%</strong>
+            </div>
+            <input type="range" min="0" max="100"
+              value={throttle}
+              onChange={(e) => setThrottle(Number(e.target.value))}
+            />
+          </div>
+
+          <div className="aero-control">
+            <div className="control-title">
+              <span>VEHICLE SPEED</span>
+              <strong>{speed} km/h</strong>
+            </div>
+            <input type="range" min="40" max="360"
+              value={speed}
+              onChange={(e) => setSpeed(Number(e.target.value))}
+            />
+          </div>
+
+          <button
+            className={braking ? "primary-button brake-active" : "secondary-button"}
+            onClick={() => setBraking(!braking)}
+          >
+            {braking ? "RELEASE BRAKING MODE" : "ACTIVATE BRAKING MODE"}
+          </button>
+        </article>
+
+        <article className="panel">
+          <p className="eyebrow">WING CONTROL</p>
+          <h3>Rear Wing Adjustment</h3>
+
+          <div className="wing-diagram">
+            <svg viewBox="0 0 400 130" role="img"
+              aria-label="Adjustable rear wing diagram">
+              <path d="M65 95 L335 95"
+                stroke="#53758d" strokeWidth="3" strokeDasharray="5 5" />
+              <path d="M190 92 L190 50"
+                stroke="#6acbe9" strokeWidth="5" />
+              <g
+                style={{
+                  transformOrigin: "190px 50px",
+                  transform: `rotate(${-effectiveWingAngle}deg)`
+                }}
+              >
+                <path d="M105 48 Q190 31 275 48 L270 57 Q190 47 110 58 Z"
+                  fill="#39c8ed" stroke="#c4f5ff" strokeWidth="2" />
+              </g>
+              <path d="M190 50 L190 92"
+                stroke="#6acbe9" strokeWidth="3" />
+              <text x="18" y="20" fill="#8fb0c5" fontSize="11">
+                FRONT
+              </text>
+              <text x="318" y="20" fill="#8fb0c5" fontSize="11">
+                REAR
+              </text>
+            </svg>
+          </div>
+
+          <div className="aero-control">
+            <div className="control-title">
+              <span>MANUAL WING ANGLE</span>
+              <strong>{wingAngle}°</strong>
+            </div>
+            <input type="range" min="0" max="35"
+              value={wingAngle}
+              onChange={(e) => setWingAngle(Number(e.target.value))}
+              disabled={!activeAero || braking}
+            />
+          </div>
+
+          <p className="muted small">
+            The wing angle and downforce are illustrative controls,
+            not vehicle manufacturer specifications.
+          </p>
+        </article>
+      </section>
+
+      <section className="panel aero-explanation">
+        <p className="eyebrow">AERODYNAMIC VISUALIZATION</p>
+        <h3>How the aero changes</h3>
+        <div className="aero-explain-grid">
+          <div>
+            <span className="pressure-blue">LOW PRESSURE</span>
+            <p>Blue airflow indicates a conceptual lower-pressure region.</p>
+          </div>
+          <div>
+            <span className="pressure-red">HIGH PRESSURE</span>
+            <p>Red airflow indicates a conceptual higher-pressure region.</p>
+          </div>
+          <div>
+            <span className="pressure-cyan">AIRFLOW</span>
+            <p>Moving lines represent the direction of the simulated air.</p>
+          </div>
+        </div>
+        <p className="muted small">
+          This is a visual learning model, not CFD. The displayed
+          downforce is calculated from illustrative inputs and is
+          not a measured or validated aerodynamic result.
+        </p>
+      </section>
+    </main>
+  );
+}
+
 // ----------------------------------------------------
 // MAIN APP
 // ----------------------------------------------------
 
 export default function App() {
+  const [activePage, setActivePage] = useState<"lab" | "aero">("lab");
   const threeViewRef = useRef<HTMLDivElement | null>(null);
 const [isFullscreen, setIsFullscreen] = useState(false);
   const socket = useRef<WebSocket | null>(null);
@@ -1620,6 +2297,7 @@ const [isFullscreen, setIsFullscreen] = useState(false);
 
       {/* HEADER */}
       <header className="topbar">
+        
         <div className="brand">
           <div className="brand-icon"><Wind /></div>
 
@@ -1637,8 +2315,27 @@ const [isFullscreen, setIsFullscreen] = useState(false);
             ? "CONNECTING"
             : "OFFLINE"}
         </div>
-      </header>
+        <nav className="page-navigation">
+  <button
+    className={activePage === "lab" ? "active" : ""}
+    onClick={() => setActivePage("lab")}
+  >
+    <Wind size={15} /> WIND TUNNEL
+  </button>
 
+  <button
+    className={activePage === "aero" ? "active" : ""}
+    onClick={() => setActivePage("aero")}
+  >
+    <Zap size={15} /> ACTIVE AERO
+  </button>
+</nav>
+      </header>
+      {activePage === "aero" && <ActiveAeroPage />}
+
+{activePage === "lab" && (
+  <></>
+)}
       {/* WELCOME */}
       <section className="welcome-row">
         <div>
@@ -1843,7 +2540,11 @@ const [isFullscreen, setIsFullscreen] = useState(false);
             <span className="simulation-tag">ILLUSTRATIVE</span>
           </div>
 
-          <Flow2D mode={mode} angle={targetAngle} />
+          <Flow2D
+  mode={mode}
+  angle={targetAngle}
+  carModel={carModel}
+/>
 
           <div className="angle-control">
             <div className="control-title">

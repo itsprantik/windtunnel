@@ -3,16 +3,26 @@ import { useEffect, useMemo } from "react";
 import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 
-export type CarModelId = "ferrari-2026" | "manthey-porsche";
+export type CarModelId =
+  | "ferrari-2026"
+  | "manthey-porsche"
+  | "bugatti"
+  | "mclarenp1";
+
 
 export const CAR_MODEL_URLS: Record<CarModelId, string> = {
   "ferrari-2026": "/models/ferrari-2026.glb",
   "manthey-porsche": "/models/manthey-porsche-911-gt3-rs.glb",
+  bugatti: "/models/bugatti.glb",
+  mclarenp1: "/models/mclarenp1.glb",
 };
+
 
 export const CAR_MODEL_LABELS: Record<CarModelId, string> = {
   "ferrari-2026": "2026 Ferrari F1",
   "manthey-porsche": "Porsche 911 GT3 RS Manthey",
+  bugatti: "Bugatti",
+  mclarenp1: "McLaren P1",
 };
 
 type CarModelGLBProps = {
@@ -119,3 +129,5 @@ export default function CarModelGLB({
 
 useGLTF.preload(CAR_MODEL_URLS["ferrari-2026"]);
 useGLTF.preload(CAR_MODEL_URLS["manthey-porsche"]);
+useGLTF.preload(CAR_MODEL_URLS.bugatti);
+useGLTF.preload(CAR_MODEL_URLS.mclarenp1);
