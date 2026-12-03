@@ -1,4 +1,3 @@
-
 import { useEffect, useMemo } from "react";
 import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
@@ -32,11 +31,14 @@ type CarModelGLBProps = {
     height: number;
     width: number;
   }) => void;
+  // Optional: gives the prepared 3D object to the parent (used for wing animation).
+  onReady?: (object: THREE.Object3D) => void;
 };
 
 export default function CarModelGLB({
   model,
   onBounds,
+  onReady,
 }: CarModelGLBProps) {
   const gltf = useGLTF(CAR_MODEL_URLS[model]);
 
@@ -119,6 +121,10 @@ export default function CarModelGLB({
   useEffect(() => {
     onBounds?.(prepared.bounds);
   }, [prepared.bounds, onBounds]);
+
+  useEffect(() => {
+    onReady?.(prepared.object);
+  }, [prepared.object, onReady]);
 
   return (
     <group position={[0, -0.72, 0]}>

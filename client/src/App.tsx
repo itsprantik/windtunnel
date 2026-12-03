@@ -9,6 +9,7 @@ import {
   Box, FlaskConical, Zap, Maximize2, Minimize2
 } from "lucide-react";
 import AirflowField from "./AirflowField";
+import ActiveAeroScene from "./ActiveAeroScene";
 
 type TestMode = "wing" | "car";
 
@@ -1586,10 +1587,91 @@ function ActiveAeroPage() {
   const [throttle, setThrottle] = useState(72);
   const [speed, setSpeed] = useState(240);
   const [braking, setBraking] = useState(false);
+  const [steer, setSteer] = useState(0); // -1 left, 0 straight, 1 right
+  const [accelHeld, setAccelHeld] = useState(false);
+  const [autoDrive, setAutoDrive] = useState(false);
   const [activeAero, setActiveAero] = useState(true);
   const [wingAngle, setWingAngle] = useState(12);
 
   const isF1 = raceMode === "F1";
+
+  // Auto drive: accelerate, corner, brake, coast, repeat (12 s loop).
+  useEffect(() => {
+    if (!autoDrive) return;
+    const start = performance.now();
+    const id = window.setInterval(() => {
+      const t = ((performance.now() - start) / 1000) % 12;
+      const accel = t < 5;
+      const corner = t >= 5 && t < 8;
+      const brake = t >= 8 && t < 11;
+      setBraking(brake);
+      setSteer(corner ? 1 : 0);
+      setThrottle(accel ? 100 : corner ? 55 : brake ? 0 : 30);
+      setSpeed((s) =>
+        accel ? Math.min(320, s + 7)
+        : corner ? s + Math.sign(220 - s) * 3
+        : brake ? Math.max(80, s - 13)
+        : s
+      );
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [autoDrive]);
+
+  const drivePhase = braking
+    ? "BRAKING"
+    : steer !== 0
+    ? "CORNERING"
+    : throttle > 60
+    ? "ACCELERATING"
+    : "COASTING";
+
+  type DriveAction = "accel" | "brake" | "left" | "right";
+
+  const hold = (action: DriveAction, on: boolean) => {
+    if (autoDrive) return;
+    if (action === "accel") {
+      setAccelHeld(on);
+      setThrottle(on ? 100 : 30);
+    } else if (action === "brake") {
+      setBraking(on);
+    } else {
+      setSteer(on ? (action === "left" ? -1 : 1) : 0);
+    }
+  };
+
+  // Keyboard: W/A/S/D or arrow keys, Space = brake. Ignored while a slider is focused.
+  useEffect(() => {
+    const keys: Record<string, DriveAction> = {
+      w: "accel", ArrowUp: "accel",
+      s: "brake", ArrowDown: "brake", " ": "brake",
+      a: "left", ArrowLeft: "left",
+      d: "right", ArrowRight: "right"
+    };
+    const handler = (on: boolean) => (e: KeyboardEvent) => {
+      const action = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+      const tag = (e.target as HTMLElement).tagName;
+      if (!action || e.repeat || tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      e.preventDefault();
+      hold(action, on);
+    };
+    const down = handler(true);
+    const up = handler(false);
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+    };
+  }, [autoDrive]);
+
+  // Speed changes while accelerating or braking (not during auto drive).
+  useEffect(() => {
+    if (autoDrive || (!accelHeld && !braking)) return;
+    const id = window.setInterval(() => {
+      setSpeed((s) => (braking ? Math.max(40, s - 12) : Math.min(360, s + 6)));
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [autoDrive, accelHeld, braking]);
 
   const effectiveWingAngle = braking
     ? vehicle === "bugatti" ? 55 : 35
@@ -1665,49 +1747,6 @@ function ActiveAeroPage() {
       </section>
 
       <section className="aero-race-grid">
-        <article className="panel aero-race-panel">
-          <div className="panel-heading">
-            <div>
-              <p className="eyebrow">RACE ENVIRONMENT</p>
-              <h3>{isF1 ? "Formula Racing" : "GT3 Circuit Racing"}</h3>
-            </div>
-            <span className="simulation-tag">LIVE DEMO</span>
-          </div>
-
-          <div className={`race-scene ${isF1 ? "f1-scene" : "gt3-scene"}`}>
-            <div className="race-skyline">
-              <span>WT RACE SIMULATION</span>
-              <span>{raceMode} · LAP 08</span>
-            </div>
-
-            <div className="race-track">
-              <div className="track-line" />
-              <div className="race-car race-car-main">
-                <div className="race-car-wing" />
-                <div className="race-car-body" />
-                <div className="race-wheel front-wheel" />
-                <div className="race-wheel rear-wheel" />
-              </div>
-              <div className="race-car race-car-other">
-                <div className="race-car-wing" />
-                <div className="race-car-body" />
-                <div className="race-wheel front-wheel" />
-                <div className="race-wheel rear-wheel" />
-              </div>
-            </div>
-
-            <div className="race-status">
-              <span>{isF1 ? "FORMULA 1" : "GT3 SERIES"}</span>
-              <span>{speed} KM/H</span>
-            </div>
-          </div>
-
-          <p className="muted small">
-            Illustrative race scene. This is not a live race feed or
-            a physics-accurate racing game.
-          </p>
-        </article>
-
         <article className="panel aero-model-panel">
           <div className="panel-heading">
             <div>
@@ -1726,15 +1765,20 @@ function ActiveAeroPage() {
               <directionalLight position={[4, 5, 5]} intensity={2.2} />
               <directionalLight position={[-4, 2, -3]} intensity={1} />
 
-              <CarModelGLB
+              <ActiveAeroScene
                 model={vehicle === "mclaren" ? "mclarenp1" : "bugatti"}
+                speed={speed}
+                wingAngle={effectiveWingAngle}
+                braking={braking}
+                steer={steer}
+                throttle={throttle}
               />
 
               <OrbitControls enableZoom enableRotate enablePan />
             </Canvas>
 
             <div className="aero-model-label">
-              {vehicleName} · ACTIVE AERO
+              {vehicleName} · ACTIVE AERO · {drivePhase}
             </div>
           </div>
 
@@ -1846,6 +1890,36 @@ function ActiveAeroPage() {
             onClick={() => setBraking(!braking)}
           >
             {braking ? "RELEASE BRAKING MODE" : "ACTIVATE BRAKING MODE"}
+          </button>
+
+          <div className="drive-pad">
+            {([
+              ["accel", "▲ ACCELERATE", accelHeld],
+              ["brake", "▼ BRAKE", braking],
+              ["left", "◀ LEFT", steer === -1],
+              ["right", "RIGHT ▶", steer === 1]
+            ] as [DriveAction, string, boolean][]).map(([action, label, active]) => (
+              <button
+                key={action}
+                className={active ? "primary-button" : "secondary-button"}
+                onPointerDown={() => hold(action, true)}
+                onPointerUp={() => hold(action, false)}
+                onPointerLeave={() => hold(action, false)}
+                onPointerCancel={() => hold(action, false)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="muted small">
+            Hold a button or use W / A / S / D (or arrow keys). Space = brake.
+          </p>
+
+          <button
+            className={autoDrive ? "primary-button" : "secondary-button"}
+            onClick={() => setAutoDrive(!autoDrive)}
+          >
+            {autoDrive ? "STOP AUTO DRIVE" : "START AUTO DRIVE"}
           </button>
         </article>
 
@@ -2334,8 +2408,7 @@ const [isFullscreen, setIsFullscreen] = useState(false);
       {activePage === "aero" && <ActiveAeroPage />}
 
 {activePage === "lab" && (
-  <></>
-)}
+<>
       {/* WELCOME */}
       <section className="welcome-row">
         <div>
@@ -2717,6 +2790,8 @@ const [isFullscreen, setIsFullscreen] = useState(false);
           )}
         </div>
       </section>
+</>
+)}
 
       <footer>
         WT LAB · MINI AERODYNAMIC RESEARCH SYSTEM
