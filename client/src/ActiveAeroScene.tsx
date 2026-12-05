@@ -128,6 +128,28 @@ export default function ActiveAeroScene({
               <meshBasicMaterial color="#e6f7ff" />
             </mesh>
           ))}
+
+          {/* Corner kerbs: red and white blocks along both road edges */}
+          {dashPositions.flatMap((x) =>
+            [-1.6, 1.6].flatMap((z) => [
+              <mesh
+                key={`r${x}${z}`}
+                rotation={[-Math.PI / 2, 0, 0]}
+                position={[x, ROAD_Y + 0.003, z]}
+              >
+                <planeGeometry args={[0.8, 0.2]} />
+                <meshBasicMaterial color="#e8404a" />
+              </mesh>,
+              <mesh
+                key={`w${x}${z}`}
+                rotation={[-Math.PI / 2, 0, 0]}
+                position={[x + 0.8, ROAD_Y + 0.003, z]}
+              >
+                <planeGeometry args={[0.8, 0.2]} />
+                <meshBasicMaterial color="#f2f7fa" />
+              </mesh>,
+            ])
+          )}
         </group>
       </group>
 

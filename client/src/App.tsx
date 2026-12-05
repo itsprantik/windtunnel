@@ -140,8 +140,9 @@ function createAirfoilGeometry(inverted = true) {
 
 function makeAirflowCurves(
   mode: TestMode,
-  angle: number
+  angleDeg: number
 ): THREE.CatmullRomCurve3[] {
+  const angle = THREE.MathUtils.clamp(angleDeg, -45, 45); // flow effect limit
   const curves: THREE.CatmullRomCurve3[] = [];
   const count = 17;
   const samples = 64;
@@ -808,7 +809,7 @@ function TunnelModel({
 
 function Flow2D({
   mode,
-  angle,
+  angle: wingAngleDeg,
   carModel
 }: {
   mode: TestMode;
@@ -816,6 +817,7 @@ function Flow2D({
   carModel: CarModelId;
 }) {
   const centerY = mode === "wing" ? 115 : 145;
+  const angle = THREE.MathUtils.clamp(wingAngleDeg, -45, 45); // flow effect limit
 
   // Generate airflow lines that bend around the test object.
   const airflowPaths = Array.from({ length: 13 }, (_, i) => {
@@ -964,7 +966,7 @@ function Flow2D({
 
         {/* WING TEST */}
         {mode === "wing" && (
-          <g transform={`translate(350 115) rotate(${angle})`}>
+          <g transform={`translate(350 115) rotate(${wingAngleDeg})`}>
             {/* Wing support and mounting base */}
             <path
               d="M -5 12 L -5 56 L 5 56 L 5 12"
@@ -1052,381 +1054,15 @@ function Flow2D({
               filter="url(#carShadow)"
             />
 
-            {isFerrari ? (
-              <>
-                {/* F1 floor and undertray */}
-                <path
-                  d="M -115 -8 L -85 -17 L 90 -17 L 135 -8 L 125 0 L -125 0 Z"
-                  fill="#142a3e"
-                  stroke="#5ebbdc"
-                  strokeWidth="1.5"
-                />
-
-                {/* Main chassis and nose */}
-                <path
-                  d="
-                    M -158 -15
-                    L -142 -21
-                    L -110 -23
-                    L -86 -31
-                    L -68 -37
-                    L -35 -42
-                    L 15 -43
-                    L 55 -37
-                    L 82 -29
-                    L 112 -25
-                    L 137 -15
-                    L 145 -7
-                    L 115 -5
-                    L 85 -10
-                    L 30 -12
-                    L -30 -10
-                    L -95 -9
-                    L -145 -8
-                    Z
-                  "
-                  fill="url(#flowBodyPaint)"
-                  stroke="#b6efff"
-                  strokeWidth="2"
-                  strokeLinejoin="round"
-                />
-
-                {/* Front nose highlight */}
-                <path
-                  d="M -154 -17 L -104 -22 L -77 -31"
-                  fill="none"
-                  stroke="#e4fbff"
-                  strokeWidth="2"
-                />
-
-                {/* Cockpit */}
-                <path
-                  d="
-                    M -39 -42
-                    L -27 -54
-                    Q -19 -60 -5 -59
-                    L 24 -56
-                    Q 36 -54 44 -40
-                    L 45 -34
-                    L -34 -34
-                    Z
-                  "
-                  fill="#17364d"
-                  stroke="#bcefff"
-                  strokeWidth="2"
-                />
-
-                {/* Driver helmet */}
-                <circle
-                  cx="4"
-                  cy="-49"
-                  r="8"
-                  fill="#ffb35e"
-                  stroke="#fff0d4"
-                  strokeWidth="1.5"
-                />
-
-                {/* Halo */}
-                <path
-                  d="M -30 -39 Q -27 -67 5 -65 Q 34 -65 43 -39"
-                  fill="none"
-                  stroke="#c8e4ed"
-                  strokeWidth="3.5"
-                />
-                <path
-                  d="M 5 -65 L 5 -54"
-                  stroke="#c8e4ed"
-                  strokeWidth="3"
-                />
-
-                {/* Sidepod */}
-                <path
-                  d="
-                    M 33 -32
-                    L 86 -29
-                    Q 107 -26 115 -17
-                    L 82 -13
-                    L 43 -17
-                    Z
-                  "
-                  fill="#1597c5"
-                  stroke="#9ceaff"
-                  strokeWidth="1.5"
-                />
-
-                {/* Engine cover */}
-                <path
-                  d="M 40 -39 L 75 -34 L 96 -27 L 57 -29 Z"
-                  fill="#52d6f4"
-                  stroke="#d5f8ff"
-                  strokeWidth="1"
-                />
-
-                {/* Front wing assembly */}
-                <path
-                  d="M -174 -8 Q -137 -14 -105 -8 L -100 -4 L -177 -2 Z"
-                  fill="#152d43"
-                  stroke="#a5eaff"
-                  strokeWidth="2"
-                />
-                <path
-                  d="M -172 -1 L -110 -1"
-                  stroke="#47c8f0"
-                  strokeWidth="3"
-                />
-
-                {/* Rear wing supports */}
-                <path
-                  d="M 105 -23 L 111 -57 M 128 -20 L 133 -57"
-                  stroke="#c4efff"
-                  strokeWidth="3"
-                />
-
-                {/* Rear wing */}
-                <path
-                  d="M 94 -59 L 157 -59 L 165 -54 L 91 -53 Z"
-                  fill="#142b42"
-                  stroke="#bcefff"
-                  strokeWidth="2"
-                />
-                <path
-                  d="M 99 -52 L 160 -52"
-                  stroke="#49c9f1"
-                  strokeWidth="2"
-                />
-
-                {/* F1 wheels */}
-                {[-92, 94].map((x) => (
-                  <g key={x}>
-                    <ellipse
-                      cx={x}
-                      cy="-7"
-                      rx="19"
-                      ry="24"
-                      fill="#101820"
-                      stroke="#415a6b"
-                      strokeWidth="2"
-                    />
-                    <ellipse
-                      cx={x}
-                      cy="-7"
-                      rx="10"
-                      ry="14"
-                      fill="#91b5c7"
-                      stroke="#d9f5ff"
-                      strokeWidth="2"
-                    />
-                    <ellipse
-                      cx={x}
-                      cy="-7"
-                      rx="4"
-                      ry="7"
-                      fill="#263c4e"
-                    />
-                  </g>
-                ))}
-
-                {/* Front and rear suspension */}
-                <path
-                  d="M -90 -15 L -73 -32 M 92 -15 L 77 -30"
-                  stroke="#d8f1fa"
-                  strokeWidth="2"
-                />
-              </>
-            ) : (
-              <>
-                {/* Porsche GT3 lower floor */}
-                <path
-                  d="M -143 -5 L -122 -12 L 119 -12 L 145 -4 L 133 1 L -142 1 Z"
-                  fill="#18344a"
-                  stroke="#78d7f2"
-                  strokeWidth="1.5"
-                />
-
-                {/* GT3 body silhouette */}
-                <path
-                  d="
-                    M -153 -8
-                    L -144 -22
-                    Q -137 -29 -113 -32
-                    L -82 -37
-                    L -57 -56
-                    Q -45 -67 -23 -67
-                    L 38 -65
-                    Q 62 -64 79 -44
-                    L 94 -32
-                    L 126 -26
-                    Q 144 -20 151 -8
-                    L 143 -2
-                    L -145 -2
-                    Z
-                  "
-                  fill="url(#flowBodyPaint)"
-                  stroke="#b6efff"
-                  strokeWidth="2"
-                  strokeLinejoin="round"
-                />
-
-                {/* Roof and side windows */}
-                <path
-                  d="
-                    M -52 -53
-                    L -37 -64
-                    Q -27 -69 -12 -66
-                    L -5 -44
-                    L -66 -42
-                    Z
-                  "
-                  fill="url(#flowGlass)"
-                  stroke="#e1faff"
-                  strokeWidth="1.5"
-                />
-
-                <path
-                  d="
-                    M 1 -65
-                    L 37 -62
-                    Q 54 -59 69 -42
-                    L 6 -43
-                    Z
-                  "
-                  fill="#4c91b6"
-                  stroke="#d6f5ff"
-                  strokeWidth="1.5"
-                />
-
-                {/* Roof highlight */}
-                <path
-                  d="M -35 -63 Q 5 -72 40 -60"
-                  fill="none"
-                  stroke="#e8fcff"
-                  strokeWidth="2"
-                />
-
-                {/* Front hood */}
-                <path
-                  d="M -137 -25 Q -106 -34 -76 -35"
-                  fill="none"
-                  stroke="#e4fbff"
-                  strokeWidth="2"
-                />
-
-                {/* Door and side intake */}
-                <path
-                  d="M -3 -39 L -3 -13 L 45 -12"
-                  fill="none"
-                  stroke="#7cd9f2"
-                  strokeWidth="1.2"
-                  opacity="0.8"
-                />
-
-                <path
-                  d="M 49 -30 L 76 -27 L 68 -19 L 44 -20 Z"
-                  fill="#12364d"
-                  stroke="#7cd9f2"
-                  strokeWidth="1"
-                />
-
-                {/* Side skirt */}
-                <path
-                  d="M -95 -5 L 104 -5 L 121 -2 L -112 -2 Z"
-                  fill="#142d43"
-                  stroke="#65cce9"
-                  strokeWidth="1.5"
-                />
-
-                {/* Front splitter */}
-                <path
-                  d="M -145 -7 L -167 -2 L -110 -2"
-                  fill="none"
-                  stroke="#c9f1ff"
-                  strokeWidth="4"
-                  strokeLinecap="round"
-                />
-
-                {/* Rear diffuser */}
-                <path
-                  d="M 115 -4 L 147 0 L 119 1"
-                  fill="none"
-                  stroke="#a8e8ff"
-                  strokeWidth="2"
-                />
-
-                {/* GT3 rear wing supports */}
-                <path
-                  d="M 94 -32 L 100 -62 M 124 -27 L 130 -62"
-                  stroke="#d4f3ff"
-                  strokeWidth="3"
-                />
-
-                {/* GT3 rear wing */}
-                <path
-                  d="M 80 -65 L 151 -65 L 163 -60 L 80 -59 Z"
-                  fill="#162c40"
-                  stroke="#bcefff"
-                  strokeWidth="2"
-                />
-
-                {/* Mirrors */}
-                <path
-                  d="M -42 -38 L -50 -43 L -60 -41"
-                  fill="none"
-                  stroke="#d4f5ff"
-                  strokeWidth="3"
-                />
-
-                {/* GT3 wheels */}
-                {[-88, 91].map((x) => (
-                  <g key={x}>
-                    <circle
-                      cx={x}
-                      cy="-5"
-                      r="21"
-                      fill="#101820"
-                      stroke="#465f72"
-                      strokeWidth="2.5"
-                    />
-                    <circle
-                      cx={x}
-                      cy="-5"
-                      r="12"
-                      fill="#8caebe"
-                      stroke="#e0f5ff"
-                      strokeWidth="2"
-                    />
-                    <circle
-                      cx={x}
-                      cy="-5"
-                      r="5"
-                      fill="#243e50"
-                    />
-                    <circle
-                      cx={x}
-                      cy="-5"
-                      r="2"
-                      fill="#dffaff"
-                    />
-                  </g>
-                ))}
-
-                {/* Headlight */}
-                <path
-                  d="M -143 -24 Q -130 -30 -118 -26"
-                  fill="none"
-                  stroke="#e8fbff"
-                  strokeWidth="4"
-                  strokeLinecap="round"
-                />
-
-                {/* Rear light */}
-                <path
-                  d="M 137 -24 L 147 -18"
-                  stroke="#ff5665"
-                  strokeWidth="4"
-                  strokeLinecap="round"
-                />
-              </>
-            )}
+            {/* Side-view photo; wheels touch the ground line at y = 16 */}
+            <image
+              href={isFerrari ? "/images/f1-side.png" : "/images/gt3-side.png"}
+              x="-165"
+              y={16 - 330 * (isFerrari ? 0.336 : 0.332)}
+              width="330"
+              height={330 * (isFerrari ? 0.336 : 0.332)}
+              preserveAspectRatio="xMidYMid meet"
+            />
           </g>
         )}
 
@@ -1676,7 +1312,7 @@ function ActiveAeroPage() {
   const effectiveWingAngle = braking
     ? vehicle === "bugatti" ? 55 : 35
     : activeAero
-    ? wingAngle + throttle * 0.08
+    ? wingAngle + throttle * 0.08 + (steer !== 0 ? 8 : 0) // extra downforce in corners
     : 0;
 
   // Illustrative simulation values, not measured aerodynamic data.
@@ -2004,11 +1640,25 @@ function ActiveAeroPage() {
 // MAIN APP
 // ----------------------------------------------------
 
+type SerialPortLike = {
+  open(options: { baudRate: number }): Promise<void>;
+  close(): Promise<void>;
+  readable: ReadableStream<Uint8Array> | null;
+  writable: WritableStream<Uint8Array> | null;
+};
+
+type UsbLink = {
+  port: SerialPortLike;
+  reader: ReadableStreamDefaultReader<Uint8Array>;
+  writer: WritableStreamDefaultWriter<Uint8Array>;
+};
+
 export default function App() {
   const [activePage, setActivePage] = useState<"lab" | "aero">("lab");
   const threeViewRef = useRef<HTMLDivElement | null>(null);
 const [isFullscreen, setIsFullscreen] = useState(false);
   const socket = useRef<WebSocket | null>(null);
+  const usb = useRef<UsbLink | null>(null);
   const reconnectTimer = useRef<number | null>(null);
   const reconnectEnabled = useRef(false);
   const reconnectAttempt = useRef(0);
@@ -2018,6 +1668,7 @@ const [isFullscreen, setIsFullscreen] = useState(false);
   const [force, setForce] = useState<number | null>(null);
 
   const [targetAngle, setTargetAngle] = useState(0);
+  const [shutterPct, setShutterPct] = useState(100); // commanded inlet opening, not measured
   const [reportedAngle, setReportedAngle] = useState<number | null>(null);
 
   const [fanOn, setFanOn] = useState<boolean | null>(null);
@@ -2070,6 +1721,8 @@ const [isFullscreen, setIsFullscreen] = useState(false);
         window.clearTimeout(reconnectTimer.current);
       }
 
+      usb.current?.reader.cancel().catch(() => undefined);
+
       const currentSocket = socket.current;
       socket.current = null;
 
@@ -2121,6 +1774,41 @@ const [isFullscreen, setIsFullscreen] = useState(false);
 
       if (reconnectEnabled.current) openSocket();
     }, delay);
+  }
+
+  function handleTelemetry(data: string) {
+    try {
+      const parsed: unknown = JSON.parse(data);
+
+      if (!isTelemetry(parsed)) {
+        setMessage("Invalid or unsupported telemetry received");
+        return;
+      }
+
+      setForce(parsed.force_N);
+      setReportedAngle(parsed.angle_deg);
+
+      setFanOn(
+        typeof parsed.fan_on === "boolean"
+          ? parsed.fan_on
+          : null
+      );
+
+      setReadings((old) => [
+        ...old,
+        {
+          time: new Date().toLocaleTimeString(),
+          force_N: parsed.force_N,
+          angle_deg: parsed.angle_deg,
+          wind_speed_m_s: windSpeedRef.current,
+          wind_source: "SIMULATED" as const,
+        }
+      ].slice(-200));
+
+      setMessage("Receiving live ESP32 telemetry");
+    } catch {
+      setMessage("Received invalid telemetry");
+    }
   }
 
   function openSocket() {
@@ -2178,39 +1866,7 @@ const [isFullscreen, setIsFullscreen] = useState(false);
 
     ws.onmessage = (event) => {
       if (socket.current !== ws) return;
-
-      try {
-        const parsed: unknown = JSON.parse(event.data);
-
-        if (!isTelemetry(parsed)) {
-          setMessage("Invalid or unsupported telemetry received");
-          return;
-        }
-
-        setForce(parsed.force_N);
-        setReportedAngle(parsed.angle_deg);
-
-        setFanOn(
-          typeof parsed.fan_on === "boolean"
-            ? parsed.fan_on
-            : null
-        );
-
-        setReadings((old) => [
-          ...old,
-          {
-            time: new Date().toLocaleTimeString(),
-            force_N: parsed.force_N,
-            angle_deg: parsed.angle_deg,
-            wind_speed_m_s: windSpeedRef.current,
-            wind_source: "SIMULATED" as const,
-          }
-        ].slice(-200));
-
-        setMessage("Receiving live ESP32 telemetry");
-      } catch {
-        setMessage("Received invalid telemetry");
-      }
+      handleTelemetry(event.data);
     };
 
     ws.onerror = () => {
@@ -2234,6 +1890,90 @@ const [isFullscreen, setIsFullscreen] = useState(false);
     };
   }
 
+  async function connectUSB() {
+    const serial = (navigator as unknown as {
+      serial?: { requestPort(): Promise<SerialPortLike> };
+    }).serial;
+
+    if (!serial) {
+      setMessage("USB needs Chrome or Edge on a computer");
+      return;
+    }
+
+    let link: UsbLink | null = null;
+
+    try {
+      setConnecting(true);
+      const port = await serial.requestPort();
+      await port.open({ baudRate: 115200 });
+
+      if (!port.readable || !port.writable) throw new Error("no streams");
+
+      link = {
+        port,
+        reader: port.readable.getReader(),
+        writer: port.writable.getWriter()
+      };
+      usb.current = link;
+
+      setConnected(true);
+      setConnecting(false);
+      setMessage("ESP32 connected over USB");
+      setTargetAngle(0);
+      setShutterPct(100);
+      window.setTimeout(() => {
+        sendCommand({ type: "set_angle", angle_deg: 0 });
+        sendCommand({ type: "set_shutter", open_pct: 100 });
+      }, 2500);
+
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      for (;;) {
+        const { value, done } = await link.reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+
+        let end: number;
+        while ((end = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, end).trim();
+          buffer = buffer.slice(end + 1);
+          // Only JSON lines are telemetry; boot messages are ignored.
+          if (line.startsWith("{")) handleTelemetry(line);
+        }
+      }
+    } catch {
+      if (!link) setMessage("Could not open USB. Close the Arduino Serial Monitor first.");
+    } finally {
+      if (link) {
+        try { link.reader.releaseLock(); } catch { /* already released */ }
+        try { link.writer.releaseLock(); } catch { /* already released */ }
+        try { await link.port.close(); } catch { /* already closed */ }
+        if (usb.current === link) usb.current = null;
+        setMessage("Hardware disconnected");
+      }
+      setConnected(false);
+      setConnecting(false);
+      setFanOn(null);
+    }
+  }
+
+  function sendCommand(command: object) {
+    const line = JSON.stringify(command);
+
+    if (usb.current) {
+      usb.current.writer.write(new TextEncoder().encode(line + "\n"))
+        .catch(() => setMessage("Could not send command over USB"));
+    } else if (socket.current?.readyState === WebSocket.OPEN) {
+      try {
+        socket.current.send(line);
+      } catch {
+        setMessage("Could not send command");
+      }
+    }
+  }
+
   function connect() {
     reconnectEnabled.current = true;
     reconnectAttempt.current = 0;
@@ -2242,6 +1982,7 @@ const [isFullscreen, setIsFullscreen] = useState(false);
   }
 
   function disconnect() {
+    usb.current?.reader.cancel().catch(() => undefined);
     reconnectEnabled.current = false;
     clearReconnectTimer();
 
@@ -2263,19 +2004,14 @@ const [isFullscreen, setIsFullscreen] = useState(false);
     setMessage("Hardware disconnected");
   }
 
+  function changeShutter(value: number) {
+    setShutterPct(value);
+    sendCommand({ type: "set_shutter", open_pct: value });
+  }
+
   function changeAngle(value: number) {
     setTargetAngle(value);
-
-    if (socket.current?.readyState === WebSocket.OPEN) {
-      try {
-        socket.current.send(JSON.stringify({
-          type: "set_angle",
-          angle_deg: value
-        }));
-      } catch {
-        setMessage("Could not send angle command");
-      }
-    }
+    sendCommand({ type: "set_angle", angle_deg: value });
   }
 
   async function recordExperiment() {
@@ -2627,16 +2363,16 @@ const [isFullscreen, setIsFullscreen] = useState(false);
 
             <input
               type="range"
-              min="-15"
-              max="30"
+              min="-50"
+              max="50"
               step="1"
               value={targetAngle}
               onChange={(e) => changeAngle(Number(e.target.value))}
             />
 
             <div className="range-labels">
-              <span>-15°</span>
-              <span>30°</span>
+              <span>-50°</span>
+              <span>50°</span>
             </div>
 
             <div className="angle-readout">
@@ -2659,6 +2395,28 @@ const [isFullscreen, setIsFullscreen] = useState(false);
             <p className="muted small">
               The pressure colours and downforce arrow illustrate an
               inverted-wing concept; they are not measured pressure values.
+            </p>
+          </div>
+
+          <div className="angle-control">
+            <div className="control-title">
+              <span>INLET SHUTTER (COMMANDED)</span>
+              <strong>{shutterPct}% open</strong>
+            </div>
+
+            <input
+              type="range"
+              min="0"
+              max="100"
+              step="5"
+              value={shutterPct}
+              onChange={(e) => changeShutter(Number(e.target.value))}
+              disabled={!connected}
+            />
+
+            <p className="muted small">
+              Moves the inlet flap. Airflow is not measured: there is no
+              wind-speed sensor, so wind speed stays SIMULATED.
             </p>
           </div>
         </article>
@@ -2710,7 +2468,23 @@ const [isFullscreen, setIsFullscreen] = useState(false);
               onClick={connect}
               disabled={connected || connecting}
             >
-              <Wifi size={16} /> Connect
+              <Wifi size={16} /> Connect (WiFi)
+            </button>
+
+            <button
+              className="primary-button"
+              onClick={connectUSB}
+              disabled={connected || connecting}
+            >
+              <Radio size={16} /> Connect USB
+            </button>
+
+            <button
+              className="secondary-button"
+              onClick={() => sendCommand({ type: "tare" })}
+              disabled={!connected}
+            >
+              Zero force
             </button>
 
             <button
