@@ -1399,3 +1399,6 @@ input[type="range"] {
 
 .stat-card strong, .control-title strong { font-variant-numeric: tabular-nums; }
 .aero-stats-grid .stat-card strong { white-space: nowrap; }
+
+.cam-modes { position: absolute; top: 10px; left: 10px; z-index: 5; display: flex; gap: 6px; }
+.cam-modes button { padding: 6px 10px; font-size: 12px; }

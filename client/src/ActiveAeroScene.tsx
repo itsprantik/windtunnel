@@ -47,9 +47,10 @@ type Props = {
   braking: boolean;
   steer: number; // -1 left, 0 straight, 1 right
   auto: boolean; // computer drives the lap
+  cam: number; // 0 orbit, 1 chase, 2 far chase, 3 hood, 4 top
 };
 
-export default function ActiveAeroScene({ model, car: carType, sim, wingAngle, accel, braking, steer, auto }: Props) {
+export default function ActiveAeroScene({ model, car: carType, sim, wingAngle, accel, braking, steer, auto, cam }: Props) {
   const rig = useRef<THREE.Group>(null);
   const body = useRef<THREE.Group>(null);
   const conceptWing = useRef<THREE.Group>(null);
@@ -219,16 +220,33 @@ export default function ActiveAeroScene({ model, car: carType, sim, wingAngle, a
       body.current.rotation.z = pitch.current;
     }
 
-    // Chase camera: moves with the car and turns with it; you can still orbit around.
-    const off = camera.position.clone().sub(controls?.target ?? p);
-    if (!camReady.current) {
-      off.set(fwd.x * -5, 2.2, fwd.z * -5);
-      camReady.current = true;
+    // Camera. Mode 0 follows the car and turns with it, and you can still orbit.
+    // Modes 1-4 are fixed views placed from the car's heading.
+    const free = cam === 0;
+    if (controls) (controls as unknown as { enabled: boolean }).enabled = free;
+    camera.up.copy(cam === 4 ? fwd : Y_AXIS);
+    if (free) {
+      const off = camera.position.clone().sub(controls?.target ?? p);
+      if (!camReady.current) {
+        off.set(fwd.x * -5, 2.2, fwd.z * -5);
+        camReady.current = true;
+      } else {
+        off.applyAxisAngle(Y_AXIS, -dir * r.v * r.curvature * dt);
+      }
+      camera.position.copy(p).add(off);
+      controls?.target.copy(p);
     } else {
-      off.applyAxisAngle(Y_AXIS, -dir * r.v * r.curvature * dt);
+      camReady.current = false;
+      const want = new THREE.Vector3();
+      if (cam === 1) want.set(p.x - fwd.x * 5, p.y + 2.2, p.z - fwd.z * 5);
+      else if (cam === 2) want.set(p.x - fwd.x * 13, p.y + 5.5, p.z - fwd.z * 13);
+      else if (cam === 3) want.set(p.x + fwd.x * 0.25, p.y + 0.38, p.z + fwd.z * 0.25);
+      else want.set(p.x, p.y + 28, p.z);
+      if (cam === 3 || cam === 4) camera.position.copy(want);
+      else camera.position.lerp(want, ease(10)); // soft follow so corners don't jerk the view
+      camera.lookAt(cam === 3 ? p.x + fwd.x * 30 : p.x, cam === 3 ? p.y + 0.3 : p.y, cam === 3 ? p.z + fwd.z * 30 : p.z);
+      controls?.target.copy(p);
     }
-    camera.position.copy(p).add(off);
-    controls?.target.copy(p);
   });
 
   return (

@@ -1228,7 +1228,8 @@ function ActiveAeroPage() {
   const [raceMode, setRaceMode] = useState<"F1" | "GT3">("F1");
   const [vehicle, setVehicle] = useState<"mclaren" | "bugatti">("mclaren");
   const [throttle, setThrottle] = useState(72);
-  const [speed, setSpeed] = useState(240);
+  const [speed, setSpeed] = useState(0);
+  const [camMode, setCamMode] = useState(0);
   const [braking, setBraking] = useState(false);
   const [steer, setSteer] = useState(0); // -1 left, 0 straight, 1 right
   const [accelHeld, setAccelHeld] = useState(false);
@@ -1238,7 +1239,7 @@ function ActiveAeroPage() {
   const [phys, setPhys] = useState({ downforce: 0, offroad: false });
 
   const stage = useRef<HTMLDivElement>(null);
-  const sim = useRef(newSim(240)); // car state, written by the 3D scene
+  const sim = useRef(newSim(0)); // car state, written by the 3D scene
   const isF1 = raceMode === "F1";
 
   // Read the car state from the 3D scene 10x per second. In auto drive, also mirror what the auto driver does.
@@ -1296,7 +1297,9 @@ function ActiveAeroPage() {
       d: "right", ArrowRight: "right"
     };
     const reset = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === "r" && (e.target as HTMLElement).tagName !== "INPUT") sim.current.reset = true;
+      if ((e.target as HTMLElement).tagName === "INPUT") return;
+      if (e.key.toLowerCase() === "r") sim.current.reset = true;
+      if (e.key.toLowerCase() === "c") setCamMode((m) => (m + 1) % 5);
     };
     window.addEventListener("keydown", reset);
     const handler = (on: boolean) => (e: KeyboardEvent) => {
@@ -1396,6 +1399,18 @@ function ActiveAeroPage() {
           </div>
 
           <div className="active-car-visual active-car-3d" ref={stage}>
+            <div className="cam-modes">
+              {["ORBIT", "CHASE", "FAR", "HOOD", "TOP"].map((name, i) => (
+                <button
+                  key={name}
+                  type="button"
+                  className={camMode === i ? "primary-button" : "secondary-button"}
+                  onClick={() => setCamMode(i)}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               className="secondary-button fullscreen-btn"
@@ -1424,6 +1439,7 @@ function ActiveAeroPage() {
                 braking={braking}
                 steer={steer}
                 auto={autoDrive}
+                cam={camMode}
               />
 
               <OrbitControls makeDefault enableZoom enableRotate enablePan={false} />
