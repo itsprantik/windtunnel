@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import AirflowField from "./AirflowField";
 import ActiveAeroScene from "./ActiveAeroScene";
+import { newSim } from "./carPhysics";
 
 type TestMode = "wing" | "car";
 
@@ -18,6 +19,7 @@ type Telemetry = {
   force_N: number;
   angle_deg: number;
   fan_on?: boolean;
+  calibrated?: boolean;
 };
 
 type Reading = {
@@ -26,6 +28,7 @@ type Reading = {
   angle_deg: number;
   wind_speed_m_s: number;
   wind_source: "SIMULATED";
+  calibrated: boolean | null; // false = force_N holds raw counts, not Newtons
 };
 
 type Experiment = {
@@ -1213,6 +1216,10 @@ function isTelemetry(value: unknown): value is Telemetry {
     (
       data.fan_on === undefined ||
       typeof data.fan_on === "boolean"
+    ) &&
+    (
+      data.calibrated === undefined ||
+      typeof data.calibrated === "boolean"
     )
   );
 }
@@ -1228,32 +1235,37 @@ function ActiveAeroPage() {
   const [autoDrive, setAutoDrive] = useState(false);
   const [activeAero, setActiveAero] = useState(true);
   const [wingAngle, setWingAngle] = useState(12);
+  const [phys, setPhys] = useState({ downforce: 0, offroad: false });
 
+  const stage = useRef<HTMLDivElement>(null);
+  const sim = useRef(newSim(240)); // car state, written by the 3D scene
   const isF1 = raceMode === "F1";
 
-  // Auto drive: accelerate, corner, brake, coast, repeat (12 s loop).
+  // Read the car state from the 3D scene 10x per second. In auto drive, also mirror what the auto driver does.
   useEffect(() => {
-    if (!autoDrive) return;
-    const start = performance.now();
     const id = window.setInterval(() => {
-      const t = ((performance.now() - start) / 1000) % 12;
-      const accel = t < 5;
-      const corner = t >= 5 && t < 8;
-      const brake = t >= 8 && t < 11;
-      setBraking(brake);
-      setSteer(corner ? 1 : 0);
-      setThrottle(accel ? 100 : corner ? 55 : brake ? 0 : 30);
-      setSpeed((s) =>
-        accel ? Math.min(320, s + 7)
-        : corner ? s + Math.sign(220 - s) * 3
-        : brake ? Math.max(80, s - 13)
-        : s
-      );
+      const c = sim.current;
+      setSpeed(c.v * 3.6);
+      setPhys({ downforce: c.downforce, offroad: c.offroad });
+      if (autoDrive) {
+        setBraking(c.brake);
+        setSteer(c.steer);
+        setThrottle(Math.round(c.thrust * 100));
+      }
     }, 100);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearInterval(id);
+      if (autoDrive) {
+        setBraking(false);
+        setSteer(0);
+        setThrottle(30);
+      }
+    };
   }, [autoDrive]);
 
-  const drivePhase = braking
+  const drivePhase = phys.offroad
+    ? "OFF TRACK"
+    : braking
     ? "BRAKING"
     : steer !== 0
     ? "CORNERING"
@@ -1283,6 +1295,10 @@ function ActiveAeroPage() {
       a: "left", ArrowLeft: "left",
       d: "right", ArrowRight: "right"
     };
+    const reset = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === "r" && (e.target as HTMLElement).tagName !== "INPUT") sim.current.reset = true;
+    };
+    window.addEventListener("keydown", reset);
     const handler = (on: boolean) => (e: KeyboardEvent) => {
       const action = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key];
       const tag = (e.target as HTMLElement).tagName;
@@ -1297,17 +1313,9 @@ function ActiveAeroPage() {
     return () => {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
+      window.removeEventListener("keydown", reset);
     };
   }, [autoDrive]);
-
-  // Speed changes while accelerating or braking (not during auto drive).
-  useEffect(() => {
-    if (autoDrive || (!accelHeld && !braking)) return;
-    const id = window.setInterval(() => {
-      setSpeed((s) => (braking ? Math.max(40, s - 12) : Math.min(360, s + 6)));
-    }, 100);
-    return () => window.clearInterval(id);
-  }, [autoDrive, accelHeld, braking]);
 
   const effectiveWingAngle = braking
     ? vehicle === "bugatti" ? 55 : 35
@@ -1315,13 +1323,8 @@ function ActiveAeroPage() {
     ? wingAngle + throttle * 0.08 + (steer !== 0 ? 8 : 0) // extra downforce in corners
     : 0;
 
-  // Illustrative simulation values, not measured aerodynamic data.
-  const downforce = Math.round(
-    (speed / 300) ** 2 *
-    (isF1 ? 1250 : 850) *
-    (0.35 + throttle / 100 * 0.65) *
-    (1 + effectiveWingAngle / 90)
-  );
+  // Illustrative simulation value, not measured aerodynamic data.
+  const downforce = Math.round(phys.downforce);
 
   const vehicleName = vehicle === "mclaren"
     ? "McLaren P1"
@@ -1392,9 +1395,20 @@ function ActiveAeroPage() {
             <span className="live-label">● ANIMATED</span>
           </div>
 
-          <div className="active-car-visual active-car-3d">
+          <div className="active-car-visual active-car-3d" ref={stage}>
+            <button
+              type="button"
+              className="secondary-button fullscreen-btn"
+              onClick={() =>
+                document.fullscreenElement
+                  ? document.exitFullscreen()
+                  : stage.current?.requestFullscreen()
+              }
+            >
+              ⛶ FULLSCREEN
+            </button>
             <Canvas
-              camera={{ position: [3.5, 2.2, 4.5], fov: 42 }}
+              camera={{ position: [3.5, 2.2, 4.5], fov: 42, near: 0.1, far: 1500 }}
               style={{ width: "100%", height: "100%" }}
             >
               <ambientLight intensity={1.5} />
@@ -1403,14 +1417,16 @@ function ActiveAeroPage() {
 
               <ActiveAeroScene
                 model={vehicle === "mclaren" ? "mclarenp1" : "bugatti"}
-                speed={speed}
+                car={isF1 ? "F1" : "GT3"}
+                sim={sim}
                 wingAngle={effectiveWingAngle}
+                accel={accelHeld}
                 braking={braking}
                 steer={steer}
-                throttle={throttle}
+                auto={autoDrive}
               />
 
-              <OrbitControls enableZoom enableRotate enablePan />
+              <OrbitControls makeDefault enableZoom enableRotate enablePan={false} />
             </Canvas>
 
             <div className="aero-model-label">
@@ -1475,7 +1491,7 @@ function ActiveAeroPage() {
 
         <article className="stat-card">
           <div className="stat-head">VEHICLE SPEED</div>
-          <strong>{speed}<small> km/h</small></strong>
+          <strong>{Math.round(speed)}<small> km/h</small></strong>
           <p>Simulation control</p>
         </article>
 
@@ -1513,11 +1529,14 @@ function ActiveAeroPage() {
           <div className="aero-control">
             <div className="control-title">
               <span>VEHICLE SPEED</span>
-              <strong>{speed} km/h</strong>
+              <strong>{Math.round(speed)} km/h</strong>
             </div>
             <input type="range" min="40" max="360"
-              value={speed}
-              onChange={(e) => setSpeed(Number(e.target.value))}
+              value={Math.round(speed)}
+              onChange={(e) => {
+                setSpeed(Number(e.target.value));
+                sim.current.v = Number(e.target.value) / 3.6;
+              }}
             />
           </div>
 
@@ -1556,6 +1575,9 @@ function ActiveAeroPage() {
             onClick={() => setAutoDrive(!autoDrive)}
           >
             {autoDrive ? "STOP AUTO DRIVE" : "START AUTO DRIVE"}
+          </button>
+          <button className="secondary-button" onClick={() => (sim.current.reset = true)}>
+            RESET CAR TO START (R)
           </button>
         </article>
 
@@ -1666,6 +1688,8 @@ const [isFullscreen, setIsFullscreen] = useState(false);
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [force, setForce] = useState<number | null>(null);
+  const [calibrated, setCalibrated] = useState<boolean | null>(null);
+  const [forceUnit, setForceUnit] = useState<"N" | "mN" | "gf">("N");
 
   const [targetAngle, setTargetAngle] = useState(0);
   const [shutterPct, setShutterPct] = useState(100); // commanded inlet opening, not measured
@@ -1786,6 +1810,7 @@ const [isFullscreen, setIsFullscreen] = useState(false);
       }
 
       setForce(parsed.force_N);
+      setCalibrated(typeof parsed.calibrated === "boolean" ? parsed.calibrated : null);
       setReportedAngle(parsed.angle_deg);
 
       setFanOn(
@@ -1802,6 +1827,7 @@ const [isFullscreen, setIsFullscreen] = useState(false);
           angle_deg: parsed.angle_deg,
           wind_speed_m_s: windSpeedRef.current,
           wind_source: "SIMULATED" as const,
+          calibrated: typeof parsed.calibrated === "boolean" ? parsed.calibrated : null,
         }
       ].slice(-200));
 
@@ -2065,14 +2091,16 @@ const [isFullscreen, setIsFullscreen] = useState(false);
         "Force_N",
         "Angle_deg",
         "WindSpeed_m_s",
-        "WindSource"
+        "WindSource",
+        "Calibrated"
       ],
       ...readings.map((r) => [
         r.time,
         r.force_N,
         r.angle_deg,
         r.wind_speed_m_s,
-        r.wind_source
+        r.wind_source,
+        r.calibrated === null ? "unknown" : r.calibrated ? "yes" : "NO (Force_N column holds raw counts)"
       ])
     ];
 
@@ -2176,15 +2204,44 @@ const [isFullscreen, setIsFullscreen] = useState(false);
           </div>
 
           <strong>
-            {force === null ? "—" : force.toFixed(3)}
-            <small> N</small>
+            {force === null
+              ? "—"
+              : calibrated === false
+              ? force.toFixed(0)
+              : forceUnit === "N"
+              ? force.toFixed(3)
+              : forceUnit === "mN"
+              ? (force * 1000).toFixed(1)
+              : ((force * 1000) / 9.80665).toFixed(1)}
+            <small>
+              {calibrated === false
+                ? " counts"
+                : forceUnit === "gf"
+                ? " gf"
+                : ` ${forceUnit}`}
+            </small>
           </strong>
 
           <p>
             {force === null
               ? "Waiting for real sensor"
+              : calibrated === false
+              ? "UNCALIBRATED: raw load-cell counts, not Newtons"
               : "Actual load-cell reading"}
           </p>
+
+          <div className="mode-switch">
+            {(["N", "mN", "gf"] as const).map((unit) => (
+              <button
+                key={unit}
+                className={forceUnit === unit ? "selected" : ""}
+                onClick={() => setForceUnit(unit)}
+                disabled={calibrated === false}
+              >
+                {unit}
+              </button>
+            ))}
+          </div>
         </article>
 
         <article className="stat-card">

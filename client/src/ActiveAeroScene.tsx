@@ -1,47 +1,113 @@
-import { useCallback, useRef, useState } from "react";
-import { useFrame } from "@react-three/fiber";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
+import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import CarModelGLB, { type CarModelId } from "./CarModelGLB";
+import { TRACK_PATH } from "./trackPath";
+import { CARS, WHEELBASE, stepCar, type Sim } from "./carPhysics";
 
-const DASHES = 24;
-const SPACING = 1.6;
-const ROAD_Y = -0.73; // car wheels sit at y = -0.72 in CarModelGLB
+const TRACK_URL = "/models/race-track.glb";
+const TRACK_SCALE = 0.3; // 1 track unit = 0.3 scene units, so the road is about 3 car-widths wide
+const WHEEL_DROP = 0.72; // wheels sit this far below the car origin in CarModelGLB
+const METRES_PER_UNIT = 2.37; // car is 1.9 units long, about 4.5 m
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const WING_DIRECTION = 1; // flip to -1 if the McLaren wing tilts the wrong way
 
+// Ground grid made from the road mesh: 610 x 380 cells of 1 track unit, three planes
+// (road flag, lowest height, highest height; height = byte / 10 - 8). x0 = -250, z0 = -195.
+const GW = 610, GH = 380, GX0 = -250, GZ0 = -195;
+const G = 9.81;
+const GRASS_GRIP = 0.45;
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+
+function ground(grid: Uint8Array, px: number, pz: number, yPrev: number) {
+  const i = Math.min(GW - 1, Math.max(0, Math.floor(px / TRACK_SCALE - GX0)));
+  const j = Math.min(GH - 1, Math.max(0, Math.floor(pz / TRACK_SCALE - GZ0)));
+  const k = j * GW + i, n = GW * GH;
+  const lo = grid[n + k] / 10 - 8, hi = grid[2 * n + k] / 10 - 8; // two levels where the road crosses itself
+  const y = Math.abs(lo - yPrev) < Math.abs(hi - yPrev) ? lo : hi;
+  return { road: grid[k] > 0, y: y * TRACK_SCALE };
+}
+
+function Track() {
+  const { scene } = useGLTF(TRACK_URL);
+  return (
+    <group scale={TRACK_SCALE}>
+      <primitive object={scene} />
+    </group>
+  );
+}
+
 type Props = {
   model: CarModelId;
-  speed: number; // km/h
+  car: "F1" | "GT3";
+  sim: MutableRefObject<Sim>;
   wingAngle: number; // degrees
+  accel: boolean;
   braking: boolean;
   steer: number; // -1 left, 0 straight, 1 right
-  throttle: number; // 0-100
+  auto: boolean; // computer drives the lap
 };
 
-export default function ActiveAeroScene({
-  model,
-  speed,
-  wingAngle,
-  braking,
-  steer,
-  throttle,
-}: Props) {
-  const world = useRef<THREE.Group>(null);
-  const car = useRef<THREE.Group>(null);
-  const dashes = useRef<THREE.Group>(null);
+export default function ActiveAeroScene({ model, car: carType, sim, wingAngle, accel, braking, steer, auto }: Props) {
+  const rig = useRef<THREE.Group>(null);
+  const body = useRef<THREE.Group>(null);
   const conceptWing = useRef<THREE.Group>(null);
+  const camera = useThree((st) => st.camera);
+  const controls = useThree((st) => st.controls) as unknown as { target: THREE.Vector3 } | null;
 
   const axle = useRef<THREE.Object3D | null>(null);
   const axleBase = useRef(new THREE.Quaternion());
   const tilt = useRef(new THREE.Quaternion());
 
   const wing = useRef(0);
-  const scroll = useRef(0);
-  const yaw = useRef(0);
+  const pos = useRef(new THREE.Vector3());
+  const theta = useRef(0); // heading: forward = (-cos, sin), turning right lowers it
+  const lock = useRef(0); // steering angle, right = +
   const roll = useRef(0);
   const pitch = useRef(0);
+  const placed = useRef(false);
+  const camReady = useRef(false);
+  const grid = useRef<Uint8Array | null>(null);
 
   const [bounds, setBounds] = useState({ length: 1.9, height: 0.5, width: 0.9 });
+
+  const curve = useMemo(
+    () =>
+      new THREE.CatmullRomCurve3(
+        TRACK_PATH.map(([x, y, z]) => new THREE.Vector3(x, y, z).multiplyScalar(TRACK_SCALE)),
+        true,
+        "centripetal"
+      ),
+    []
+  );
+
+  // Racing line samples for the auto driver: points, and the corner tightness at each (1/m).
+  const line = useMemo(() => {
+    const n = 800;
+    const pts = curve.getSpacedPoints(n).slice(0, n);
+    const ds = (curve.getLength() / n) * METRES_PER_UNIT; // metres between samples
+    const ang = pts.map((p, i) => {
+      const q = pts[(i + 1) % n];
+      return Math.atan2(q.z - p.z, -(q.x - p.x));
+    });
+    const wrap = (d: number) => Math.atan2(Math.sin(d), Math.cos(d));
+    const kappa = pts.map((_, i) => Math.abs(wrap(ang[(i + 3) % n] - ang[i])) / (3 * ds));
+    return { pts, ds, kappa, n };
+  }, [curve]);
+
+  useEffect(() => {
+    let live = true;
+    fetch("/models/track-grid.bin")
+      .then((r) => r.arrayBuffer())
+      .then((b) => {
+        if (live) grid.current = new Uint8Array(b);
+      })
+      .catch(() => {}); // without the grid the car stays parked
+    return () => {
+      live = false;
+    };
+  }, []);
 
   // Only the McLaren file has a separate, movable wing part.
   const onReady = useCallback((object: THREE.Object3D) => {
@@ -54,125 +120,142 @@ export default function ActiveAeroScene({
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
     const ease = (rate: number) => 1 - Math.exp(-rate * dt);
+    const s = sim.current;
+    const car = CARS[carType];
 
     // Wing follows the target angle smoothly.
     wing.current += (wingAngle - wing.current) * ease(5);
     const wingRad = THREE.MathUtils.degToRad(wing.current);
-
     if (axle.current) {
       tilt.current.setFromAxisAngle(Z_AXIS, WING_DIRECTION * wingRad);
       axle.current.quaternion.copy(axleBase.current).multiply(tilt.current);
     }
     if (conceptWing.current) conceptWing.current.rotation.z = wingRad;
 
-    // The car's front points to -X (see CarModelGLB), so the road runs toward +X.
-    scroll.current = (scroll.current + (speed / 3.6) * 0.1 * dt) % SPACING;
-    if (dashes.current) dashes.current.position.x = scroll.current;
+    const g = grid.current;
+    if (!g) return;
 
-    // Steering: the road keeps swinging round the car while steering is held,
-    // faster at speed. Positive yaw bends the road left, so right = negative.
-    yaw.current -= steer * 0.6 * Math.min(speed / 150, 1.3) * dt;
-    // The body leans toward the outside of the corner.
-    roll.current += (steer * 0.05 - roll.current) * ease(3);
-    // Braking dips the nose, hard throttle squats the rear.
-    const pitchTarget = braking ? 0.035 : throttle > 60 ? -0.02 : 0;
+    // Put the car on the start line (first frame, or when reset).
+    if (!placed.current || s.reset) {
+      const p0 = curve.getPointAt(0);
+      const t0 = curve.getTangentAt(0);
+      pos.current.set(p0.x, p0.y, p0.z);
+      theta.current = Math.atan2(t0.z, -t0.x);
+      lock.current = 0;
+      if (s.reset) s.v = 0;
+      s.reset = false;
+      placed.current = true;
+      camReady.current = false;
+    }
+
+    const p = pos.current;
+    const fwd = new THREE.Vector3(-Math.cos(theta.current), 0, Math.sin(theta.current));
+    const here = ground(g, p.x, p.z, (p.y - WHEEL_DROP) / TRACK_SCALE);
+    const onRoad = here.road;
+    const grip = onRoad ? 1 : GRASS_GRIP;
+    const v = s.v;
+
+    // Driver: you (keys) or the auto driver following the racing line.
+    let thrust = accel ? 1 : 0, brake = braking, wantLock = 0;
+    const gripG0 = car.mu * grip * (1 + 2.7e-4 * v * v);
+    if (auto) {
+      let best = 0, bd = Infinity;
+      for (let i = 0; i < line.n; i++) {
+        const d = (line.pts[i].x - p.x) ** 2 + (line.pts[i].z - p.z) ** 2;
+        if (d < bd) { bd = d; best = i; }
+      }
+      const look = Math.max(2, Math.round((8 + 0.4 * v) / line.ds));
+      const tp = line.pts[(best + look) % line.n];
+      const dx = tp.x - p.x, dz = tp.z - p.z;
+      const lat = dx * -fwd.z + dz * fwd.x, lon = dx * fwd.x + dz * fwd.z;
+      const alpha = Math.atan2(lat, lon);
+      const lookM = Math.max(Math.hypot(dx, dz) * METRES_PER_UNIT, 4);
+      wantLock = THREE.MathUtils.clamp(Math.atan((2 * Math.sin(alpha) / lookM) * WHEELBASE), -0.45, 0.45);
+
+      // Speed plan: slow enough for every corner ahead, braking distance included.
+      const aB = 11 * car.mu;
+      let vAllowed = 85;
+      for (let j = 0; j < 90; j += 2) {
+        const k = line.kappa[(best + j) % line.n];
+        const c = 0.8 * car.mu * G;
+        const den = k - c * 2.7e-4;
+        const vc = den <= 0 ? 85 : Math.sqrt(c / den);
+        vAllowed = Math.min(vAllowed, Math.sqrt(vc * vc + 2 * aB * j * line.ds));
+      }
+      brake = v > vAllowed + 1;
+      thrust = brake ? 0 : v < vAllowed - 3 ? 1 : 0.4;
+    } else {
+      // Full lock is limited to what the tyres can hold, so holding a key at speed pushes the car wide.
+      const lockMax = Math.min(0.45, (1.1 * gripG0 * G * WHEELBASE) / Math.max(v * v, 1));
+      wantLock = steer * lockMax;
+    }
+    lock.current += (wantLock - lock.current) * ease(5);
+
+    const kWanted = Math.abs(Math.tan(lock.current)) / WHEELBASE;
+    const r = stepCar(car, { v, thrust, brake, curvature: kWanted, wingDeg: wingAngle, surface: grip, offroad: !onRoad }, dt);
+    const dir = Math.sign(lock.current);
+    theta.current -= dir * r.v * r.curvature * dt;
+    p.addScaledVector(fwd, (r.v / METRES_PER_UNIT) * dt);
+
+    s.v = r.v; s.downforce = r.downforce; s.drag = r.drag; s.gLong = r.gLong; s.gLat = r.gLat;
+    s.offroad = !onRoad; s.thrust = thrust; s.brake = brake; s.steer = Math.abs(lock.current) > 0.02 ? dir : 0;
+
+    // Stick to the ground; look at the slope a little ahead to tilt the nose.
+    const ahead = ground(g, p.x + fwd.x * 2, p.z + fwd.z * 2, here.y / TRACK_SCALE);
+    const groundY = here.y + WHEEL_DROP + 0.02;
+    p.y += (groundY - p.y) * ease(12);
+    const slope = Math.atan((ahead.y - here.y) / 2);
+
+    roll.current += (dir * Math.min(r.gLat, 3) * 0.02 - roll.current) * ease(3);
+    const pitchTarget = THREE.MathUtils.clamp(-r.gLong * 0.012, -0.03, 0.05) - slope;
     pitch.current += (pitchTarget - pitch.current) * ease(4);
 
-    if (world.current) world.current.rotation.y = yaw.current;
-    if (car.current) {
-      car.current.rotation.x = roll.current;
-      car.current.rotation.z = pitch.current;
+    if (rig.current) {
+      rig.current.position.copy(p);
+      rig.current.rotation.y = theta.current;
     }
-  });
+    if (body.current) {
+      body.current.rotation.x = roll.current;
+      body.current.rotation.z = pitch.current;
+    }
 
-  const dashPositions = Array.from(
-    { length: DASHES },
-    (_, i) => (i - DASHES / 2) * SPACING
-  );
+    // Chase camera: moves with the car and turns with it; you can still orbit around.
+    const off = camera.position.clone().sub(controls?.target ?? p);
+    if (!camReady.current) {
+      off.set(fwd.x * -5, 2.2, fwd.z * -5);
+      camReady.current = true;
+    } else {
+      off.applyAxisAngle(Y_AXIS, -dir * r.v * r.curvature * dt);
+    }
+    camera.position.copy(p).add(off);
+    controls?.target.copy(p);
+  });
 
   return (
     <>
       <color attach="background" args={["#071321"]} />
-      <fog attach="fog" args={["#071321", 8, 38]} />
+      <fog attach="fog" args={["#071321", 40, 420]} />
 
-      <group ref={world}>
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, ROAD_Y - 0.01, 0]}>
-          <planeGeometry args={[300, 300]} />
-          <meshStandardMaterial color="#0c1a28" roughness={1} />
-        </mesh>
+      <Suspense fallback={null}>
+        <Track />
+      </Suspense>
 
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, ROAD_Y, 0]}>
-          <planeGeometry args={[300, 3]} />
-          <meshStandardMaterial color="#1c2a38" roughness={0.9} />
-        </mesh>
+      <group ref={rig}>
+        <group ref={body}>
+          <CarModelGLB model={model} onBounds={setBounds} onReady={onReady} />
 
-        {[-1.35, 1.35].map((z) => (
-          <mesh
-            key={z}
-            rotation={[-Math.PI / 2, 0, 0]}
-            position={[0, ROAD_Y + 0.002, z]}
-          >
-            <planeGeometry args={[300, 0.05]} />
-            <meshBasicMaterial color="#8fb7cc" />
-          </mesh>
-        ))}
-
-        <group ref={dashes}>
-          {dashPositions.map((x) => (
-            <mesh
-              key={x}
-              rotation={[-Math.PI / 2, 0, 0]}
-              position={[x, ROAD_Y + 0.002, 0]}
-            >
-              <planeGeometry args={[0.7, 0.07]} />
-              <meshBasicMaterial color="#e6f7ff" />
-            </mesh>
-          ))}
-
-          {/* Corner kerbs: red and white blocks along both road edges */}
-          {dashPositions.flatMap((x) =>
-            [-1.6, 1.6].flatMap((z) => [
-              <mesh
-                key={`r${x}${z}`}
-                rotation={[-Math.PI / 2, 0, 0]}
-                position={[x, ROAD_Y + 0.003, z]}
-              >
-                <planeGeometry args={[0.8, 0.2]} />
-                <meshBasicMaterial color="#e8404a" />
-              </mesh>,
-              <mesh
-                key={`w${x}${z}`}
-                rotation={[-Math.PI / 2, 0, 0]}
-                position={[x + 0.8, ROAD_Y + 0.003, z]}
-              >
-                <planeGeometry args={[0.8, 0.2]} />
-                <meshBasicMaterial color="#f2f7fa" />
-              </mesh>,
-            ])
+          {model === "bugatti" && (
+            // shortcut: placed by eye on the rear deck, tune x/y if it floats or clips
+            <group position={[bounds.length * 0.42, bounds.height * 0.88 - 0.72, 0]}>
+              <group ref={conceptWing}>
+                <mesh>
+                  <boxGeometry args={[0.28, 0.025, bounds.width * 0.8]} />
+                  <meshStandardMaterial color="#10151b" metalness={0.6} roughness={0.35} />
+                </mesh>
+              </group>
+            </group>
           )}
         </group>
-      </group>
-
-      <group ref={car}>
-        <CarModelGLB model={model} onBounds={setBounds} onReady={onReady} />
-
-        {model === "bugatti" && (
-          // shortcut: placed by eye on the rear deck, tune x/y if it floats or clips
-          <group
-            position={[bounds.length * 0.42, bounds.height * 0.88 - 0.72, 0]}
-          >
-            <group ref={conceptWing}>
-              <mesh>
-                <boxGeometry args={[0.28, 0.025, bounds.width * 0.8]} />
-                <meshStandardMaterial
-                  color="#10151b"
-                  metalness={0.6}
-                  roughness={0.35}
-                />
-              </mesh>
-            </group>
-          </group>
-        )}
       </group>
     </>
   );
