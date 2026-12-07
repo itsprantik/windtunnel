@@ -22,7 +22,7 @@ export const newSim = (kmh: number): Sim => ({
 });
 
 export type PhysicsIn = {
-  v: number; thrust: number; brake: boolean;
+  v: number; thrust: number; brake: number; // brake pedal 0..1
   curvature: number; // wanted turn, 1/m (absolute)
   wingDeg: number;
   surface: number; // grip multiplier: 1 tarmac, less on grass
@@ -36,10 +36,11 @@ export function stepCar(car: Car, i: PhysicsIn, dt: number) {
   const downforce = q * car.clA * (0.7 + 0.8 * a);
   const drag = q * car.cdA * (0.8 + 0.8 * a);
   const grip = i.surface * car.mu * (car.mass * G + downforce); // N, shared by braking and cornering
-  const drive = i.thrust > 0 ? Math.min(i.thrust * car.power / Math.max(i.v, 8), grip * 0.6) : 0;
-  const brakeF = i.brake ? grip : 0;
   const fLat = car.mass * i.v * i.v * i.curvature;
   const latF = Math.min(fLat, grip);
+  const spare = Math.sqrt(Math.max(grip * grip - latF * latF, 0)); // friction circle: cornering uses up braking/driving grip
+  const drive = i.thrust > 0 ? Math.min(i.thrust * car.power / Math.max(i.v, 8), spare * 0.6) : 0;
+  const brakeF = i.brake * spare;
   const scrub = fLat > grip ? 0.5 * (fLat - grip) : 0; // pushing past the limit scrubs speed
   const gravel = i.offroad ? 0.3 * car.mass * G * Math.min(i.v / 10, 1) : 0;
   const fLong = drive - drag - brakeF - scrub - gravel - 150; // 150 N rolling resistance

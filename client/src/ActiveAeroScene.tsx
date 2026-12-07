@@ -13,8 +13,9 @@ const METRES_PER_UNIT = 2.37; // car is 1.9 units long, about 4.5 m
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const WING_DIRECTION = 1; // flip to -1 if the McLaren wing tilts the wrong way
 
-// Ground grid made from the road mesh: 610 x 380 cells of 1 track unit, three planes
-// (road flag, lowest height, highest height; height = byte / 10 - 8). x0 = -250, z0 = -195.
+// Ground grid made from the track file: 610 x 380 cells of 1 track unit, five planes:
+// road flag, ground low, ground high, obstacle low, obstacle high (height = byte / 10 - 8; 0 = none).
+// Walls, fences, rocks and steep hillsides are obstacles. x0 = -250, z0 = -195.
 const GW = 610, GH = 380, GX0 = -250, GZ0 = -195;
 const G = 9.81;
 const GRASS_GRIP = 0.45;
@@ -27,6 +28,15 @@ function ground(grid: Uint8Array, px: number, pz: number, yPrev: number) {
   const lo = grid[n + k] / 10 - 8, hi = grid[2 * n + k] / 10 - 8; // two levels where the road crosses itself
   const y = Math.abs(lo - yPrev) < Math.abs(hi - yPrev) ? lo : hi;
   return { road: grid[k] > 0, y: y * TRACK_SCALE };
+}
+
+// True if the car (ground height yT, track units) would hit a wall, rock or steep hill at this spot.
+function blocked(grid: Uint8Array, px: number, pz: number, yT: number) {
+  const i = Math.floor(px / TRACK_SCALE - GX0), j = Math.floor(pz / TRACK_SCALE - GZ0);
+  if (i < 0 || i >= GW || j < 0 || j >= GH) return true; // edge of the world
+  const k = j * GW + i, n = GW * GH;
+  if (grid[4 * n + k] === 0) return false;
+  return yT >= grid[3 * n + k] / 10 - 9.5 && yT <= grid[4 * n + k] / 10 - 7.5;
 }
 
 function Track() {
@@ -65,6 +75,11 @@ export default function ActiveAeroScene({ model, car: carType, sim, wingAngle, a
   const pos = useRef(new THREE.Vector3());
   const theta = useRef(0); // heading: forward = (-cos, sin), turning right lowers it
   const lock = useRef(0); // steering angle, right = +
+  const steerIn = useRef(0); // smoothed key input -1..1
+  const brakeIn = useRef(0); // smoothed brake pedal 0..1
+  const yawRate = useRef(0);
+  const vRev = useRef(0); // reverse speed, m/s
+  const gripNow = useRef(1.5); // grip in g from the last frame
   const roll = useRef(0);
   const pitch = useRef(0);
   const placed = useRef(false);
@@ -155,10 +170,11 @@ export default function ActiveAeroScene({ model, car: carType, sim, wingAngle, a
     const onRoad = here.road;
     const grip = onRoad ? 1 : GRASS_GRIP;
     const v = s.v;
+    const approach = (cur: number, target: number, rate: number) =>
+      cur + THREE.MathUtils.clamp(target - cur, -rate * dt, rate * dt);
 
     // Driver: you (keys) or the auto driver following the racing line.
     let thrust = accel ? 1 : 0, brake = braking, wantLock = 0;
-    const gripG0 = car.mu * grip * (1 + 2.7e-4 * v * v);
     if (auto) {
       let best = 0, bd = Infinity;
       for (let i = 0; i < line.n; i++) {
@@ -172,6 +188,7 @@ export default function ActiveAeroScene({ model, car: carType, sim, wingAngle, a
       const alpha = Math.atan2(lat, lon);
       const lookM = Math.max(Math.hypot(dx, dz) * METRES_PER_UNIT, 4);
       wantLock = THREE.MathUtils.clamp(Math.atan((2 * Math.sin(alpha) / lookM) * WHEELBASE), -0.45, 0.45);
+      steerIn.current = 0;
 
       // Speed plan: slow enough for every corner ahead, braking distance included.
       const aB = 11 * car.mu;
@@ -186,19 +203,44 @@ export default function ActiveAeroScene({ model, car: carType, sim, wingAngle, a
       brake = v > vAllowed + 1;
       thrust = brake ? 0 : v < vAllowed - 3 ? 1 : 0.4;
     } else {
-      // Full lock is limited to what the tyres can hold, so holding a key at speed pushes the car wide.
-      const lockMax = Math.min(0.45, (1.1 * gripG0 * G * WHEELBASE) / Math.max(v * v, 1));
-      wantLock = steer * lockMax;
+      // Keys ramp the wheel in and out. Lock is limited to what the tyres can hold right now,
+      // so a held key gives the tightest turn the grip allows, not a spin.
+      const flip = steerIn.current !== 0 && Math.sign(steer) === -Math.sign(steerIn.current);
+      steerIn.current = approach(steerIn.current, steer, steer === 0 ? 6 : flip ? 7 : 2.8);
+      const lockMax = Math.min(0.45, (0.97 * gripNow.current * grip * G * WHEELBASE) / Math.max(v * v, 1));
+      wantLock = steerIn.current * lockMax;
     }
-    lock.current += (wantLock - lock.current) * ease(5);
+    lock.current += (wantLock - lock.current) * ease(auto ? 10 : 30);
+
+    // Brake pedal builds up over about 0.12 s.
+    brakeIn.current = approach(brakeIn.current, brake ? 1 : 0, brake ? 8 : 12);
+    // Holding brake when (almost) stopped reverses, so you can back out of a wall.
+    vRev.current = !auto && braking && v < 0.5 ? Math.min(vRev.current + 5 * dt, 5) : Math.max(vRev.current - 12 * dt, 0);
 
     const kWanted = Math.abs(Math.tan(lock.current)) / WHEELBASE;
-    const r = stepCar(car, { v, thrust, brake, curvature: kWanted, wingDeg: wingAngle, surface: grip, offroad: !onRoad }, dt);
+    const r = stepCar(car, { v, thrust, brake: brakeIn.current, curvature: kWanted, wingDeg: wingAngle, surface: grip, offroad: !onRoad }, dt);
+    gripNow.current = r.gripG / grip;
     const dir = Math.sign(lock.current);
-    theta.current -= dir * r.v * r.curvature * dt;
-    p.addScaledVector(fwd, (r.v / METRES_PER_UNIT) * dt);
+    // Heading turns toward what the tyres can do, with a short lag so turn-in feels weighty.
+    const yawTarget = -dir * r.v * r.curvature + dir * vRev.current * kWanted;
+    yawRate.current += (yawTarget - yawRate.current) * ease(12);
+    const yawStep = yawRate.current * dt;
+    theta.current += yawStep;
+    fwd.set(-Math.cos(theta.current), 0, Math.sin(theta.current));
 
-    s.v = r.v; s.downforce = r.downforce; s.drag = r.drag; s.gLong = r.gLong; s.gLat = r.gLat;
+    // Move in small steps so a fast car cannot jump through a thin wall.
+    const dist = ((r.v - vRev.current) / METRES_PER_UNIT) * dt;
+    const steps = Math.max(1, Math.ceil(Math.abs(dist) / 0.2));
+    const yT = here.y / TRACK_SCALE;
+    let hit = false;
+    for (let i = 0; i < steps && !hit; i++) {
+      const nx = p.x + (fwd.x * dist) / steps, nz = p.z + (fwd.z * dist) / steps;
+      hit = [0.9, 0, -0.9].some((o) => blocked(g, nx + fwd.x * o, nz + fwd.z * o, yT));
+      if (!hit) { p.x = nx; p.z = nz; }
+    }
+    if (hit) vRev.current = 0;
+
+    s.v = hit ? r.v * 0.25 : r.v; s.downforce = r.downforce; s.drag = r.drag; s.gLong = r.gLong; s.gLat = r.gLat;
     s.offroad = !onRoad; s.thrust = thrust; s.brake = brake; s.steer = Math.abs(lock.current) > 0.02 ? dir : 0;
 
     // Stick to the ground; look at the slope a little ahead to tilt the nose.
@@ -231,7 +273,7 @@ export default function ActiveAeroScene({ model, car: carType, sim, wingAngle, a
         off.set(fwd.x * -5, 2.2, fwd.z * -5);
         camReady.current = true;
       } else {
-        off.applyAxisAngle(Y_AXIS, -dir * r.v * r.curvature * dt);
+        off.applyAxisAngle(Y_AXIS, yawStep);
       }
       camera.position.copy(p).add(off);
       controls?.target.copy(p);
