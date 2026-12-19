@@ -63,7 +63,7 @@ The servo allows the wing angle to be adjusted during experiments.
 
 connect the electronics according to the diagram
 
-![App screenshot](wiringWing%20_%20SG90.png)
+![App screenshot](wiring//Wing%20_%20SG90.png)
 
 ### Important
 
