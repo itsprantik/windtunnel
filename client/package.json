@@ -1,0 +1,13 @@
+
+{
+  "name": "wind-tunnel-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "vite --config client/vite.config.ts",
+    "build": "vite build client --config client/vite.config.ts",
+    "preview": "vite preview --config client/vite.config.ts",
+    "server": "node server/index.js",
+    "start": "npm run build && npm run server"
+  }
+}
